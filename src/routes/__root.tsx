@@ -8,8 +8,8 @@ export const Route = createRootRoute({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Workforce vs Sub Cost" },
-      { name: "theme-color", content: "#f3efe6" },
+      { title: "Workforce IQ" },
+      { name: "theme-color", content: "#f4f6f8" },
     ],
     links: [
       { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },

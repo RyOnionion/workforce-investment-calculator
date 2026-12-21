@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CartesianGrid,
   Line,
@@ -189,7 +189,10 @@ function Choice<T extends string>({
   return (
     <fieldset>
       <legend className="text-xs font-medium tracking-wide text-muted uppercase">{label}</legend>
-      <div className="mt-2 grid gap-2" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
+      <div
+        className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[var(--cols)]"
+        style={{ ["--cols" as string]: `repeat(${options.length}, minmax(0, 1fr))` }}
+      >
         {options.map((option) => {
           const on = option.id === value;
           return (
@@ -198,12 +201,14 @@ function Choice<T extends string>({
               type="button"
               aria-pressed={on}
               onClick={() => onChange(option.id)}
-              className={`min-h-11 rounded-xl px-2 py-2 text-sm leading-tight ${
+              className={`flex min-h-12 items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm sm:block sm:min-h-11 sm:px-2 sm:text-center ${
                 on ? "bg-ink font-semibold text-accent-ink" : "border border-line text-ink"
               }`}
             >
               <span className="block">{option.label}</span>
-              {option.detail ? <span className={`mt-0.5 block text-xs ${on ? "text-accent-ink/70" : "text-muted"}`}>{option.detail}</span> : null}
+              {option.detail ? (
+                <span className={`shrink-0 text-xs sm:mt-0.5 sm:block ${on ? "text-accent-ink/70" : "text-muted"}`}>{option.detail}</span>
+              ) : null}
             </button>
           );
         })}
@@ -213,6 +218,106 @@ function Choice<T extends string>({
 }
 
 const ROOF_SIZES = [10, 20, 40, 60, 80, 100, 150, 200, 300, 500];
+
+const HOW_TO = [
+  "Set the squares on this roof.",
+  "Pick overtime. Extra hours raise the pay and the squares at the same pace.",
+  "Pick production: low, usual, or fast.",
+  "Compare the quote, or the true cost with hidden extras.",
+  "The supervisor starts on the sub. Put it on the crew only when the in-house job uses one.",
+  "The bar is the answer. Green means the crew costs less.",
+  "Open Inputs to change wages, burden, and rates.",
+];
+
+function HowTo() {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: PointerEvent) => {
+      if (!box.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className="relative" ref={box}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+        className="min-h-11 rounded-full border border-line bg-surface px-3 text-sm font-medium text-ink"
+      >
+        How to use
+      </button>
+      {open ? (
+        <div className="absolute right-0 z-40 mt-2 w-[min(22rem,calc(100vw-2rem))] rounded-card border border-line bg-surface p-4 shadow-lg max-sm:fixed max-sm:inset-x-4 max-sm:top-[4.75rem] max-sm:mt-0 max-sm:w-auto">
+          <p className="font-display text-lg text-ink">How to use</p>
+          <ol className="mt-2 list-decimal space-y-2 pl-4 text-sm leading-snug text-ink">
+            {HOW_TO.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ThemeToggle() {
+  const [night, setNight] = useState(false);
+
+  useEffect(() => {
+    const saved = localStorage.getItem("workforce-theme");
+    const next = saved === "night" || (!saved && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    setNight(next);
+    document.documentElement.dataset.theme = next ? "night" : "day";
+  }, []);
+
+  const toggle = () => {
+    const next = !night;
+    setNight(next);
+    document.documentElement.dataset.theme = next ? "night" : "day";
+    localStorage.setItem("workforce-theme", next ? "night" : "day");
+  };
+
+  return (
+    <button
+      type="button"
+      aria-pressed={night}
+      aria-label={night ? "Switch to day" : "Switch to night"}
+      onClick={toggle}
+      className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line bg-surface px-3 text-sm font-medium text-ink"
+    >
+      {night ? (
+        <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
+          <circle cx="12" cy="12" r="4" fill="currentColor" />
+          <path
+            d="M12 2v2.5M12 19.5V22M4.2 4.2l1.8 1.8M18 18l1.8 1.8M2 12h2.5M19.5 12H22M4.2 19.8 6 18M18 6l1.8-1.8"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+          />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
+          <path d="M16.5 14.5A6.5 6.5 0 0 1 9.5 7.5 6.5 6.5 0 1 0 16.5 14.5Z" fill="currentColor" />
+        </svg>
+      )}
+      <span className="hidden sm:inline">{night ? "Day" : "Night"}</span>
+    </button>
+  );
+}
 
 function GapBar({
   crew,
@@ -300,6 +405,7 @@ export function Calculator() {
   const [basis, setBasis] = useState<SubBasis>("quote");
   const [crewSupervisor, setCrewSupervisor] = useState(false);
   const [squares, setSquares] = useState(80);
+  const [showMath, setShowMath] = useState(true);
 
   const set = <K extends keyof ModelInputs>(key: K, value: ModelInputs[K]) =>
     setInputs((prev) => ({ ...prev, [key]: value }));
@@ -324,20 +430,20 @@ export function Calculator() {
   }, [inputs, ot, basis, crewSupervisor]);
 
   return (
-    <main>
-      <header className="masthead text-accent-ink">
-        <div className="mx-auto max-w-6xl px-4 pt-6 pb-12 sm:px-6 sm:pt-8">
-          <div>
-            <p className="text-sm font-medium text-accent">Single-ply roofing</p>
-            <h1 className="mt-1 font-display text-[2rem] leading-none tracking-tight sm:text-5xl">
-              Workforce vs subcontractor
-            </h1>
+    <main className="overflow-x-clip">
+      <header className="masthead sticky top-0 z-30 pt-[env(safe-area-inset-top)]">
+        <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2.5 sm:px-6">
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate font-display text-xl leading-none tracking-tight sm:text-2xl">Workforce vs sub</h1>
+            <p className="mt-1 text-xs font-medium text-accent">Single-ply roofing</p>
           </div>
+          <HowTo />
+          <ThemeToggle />
         </div>
       </header>
 
-      <div className="mx-auto max-w-6xl px-4 pb-12 sm:px-6">
-      <section className="dock relative z-10 -mt-8 mb-6 rounded-card border border-line p-4 sm:p-5">
+      <div className="mx-auto max-w-6xl px-4 pt-5 pb-[max(3rem,env(safe-area-inset-bottom))] sm:px-6">
+      <section className="dock relative z-10 mb-6 rounded-card border border-line p-4 sm:p-5">
         <GapBar
           crew={result.allIn}
           sub={result.compareRate}
@@ -347,7 +453,22 @@ export function Calculator() {
             result.recommendation === "FAVORABLE" ? "text-good" : result.recommendation === "NEUTRAL" ? "text-warn" : "text-bad"
           }
         />
-        <div className="mt-4 flex items-center justify-between gap-3">
+        <div className="mt-4 flex min-h-12 items-center justify-between gap-3">
+          <p className="text-sm font-medium text-ink">Show the math</p>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showMath}
+            aria-label="Show the math"
+            onClick={() => setShowMath((on) => !on)}
+            className={`relative h-8 w-14 shrink-0 rounded-full transition-colors ${showMath ? "bg-accent" : "bg-line"}`}
+          >
+            <span
+              className={`absolute top-1 h-6 w-6 rounded-full bg-surface shadow transition-transform ${showMath ? "translate-x-7" : "translate-x-1"}`}
+            />
+          </button>
+        </div>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-muted">Squares on this roof</p>
           <div className="flex items-center gap-2">
             <button
@@ -415,8 +536,8 @@ export function Calculator() {
         </div>
       </section>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <section className="rounded-card border border-line bg-surface p-4 sm:p-5">
+      <div className="grid min-w-0 gap-6 lg:grid-cols-2">
+        <section className="min-w-0 rounded-card border border-line bg-surface p-4 sm:p-5">
             <h2 className="font-display text-2xl">The day</h2>
             <p className="mt-1 text-sm text-muted">
               {num(result.production)} sq this day
@@ -432,53 +553,42 @@ export function Calculator() {
                 { label: "Overhead", value: inputs.otherOverhead, color: "var(--color-muted)" },
               ]}
             />
-            <details className="mt-4">
-              <summary className="cursor-pointer text-sm font-medium text-ink">Show the math</summary>
-              <div className="fold">
-                <div>
-                  <dl className="mt-3 space-y-2 text-sm">
-                    <Row label="Straight time" value={money(result.straightCost, 2)} />
-                    <Row label="Overtime wages" value={money(result.otWage, 2)} />
-                    <Row label="Overtime burden" value={money(result.otBurden, 2)} />
-                    <Row label="Paid hours" value={`${num(result.regularHours, 1)} + ${num(result.otHours, 1)} OT`} />
-                    <Row label="Blended rate" value={`${money(result.rate, 2)} / hr`} />
-                    <Row label="Cost per man-day" value={money(result.manDay, 2)} />
-                    <Row
-                      label="Supervisor"
-                      value={
-                        crewSupervisor
-                          ? `${money(inputs.supervisorDay, 0)} / day on the crew`
-                          : `${money(inputs.supervisorDay, 0)} / day on the sub`
-                      }
-                    />
-                    <Row label="Production" value={`${num(result.production)} sq / man / day`} />
-                    <Row label="Labor before overhead" value={`${money(result.wagePerSq, 2)} / sq`} />
-                    <Row label="Other overhead" value={`${money(inputs.otherOverhead, 2)} / sq`} />
-                    <Row label="All-in labor cost" value={`${money(result.allIn, 2)} / sq`} strong />
-                  </dl>
-                  <p className="mt-3 text-sm leading-relaxed text-muted">
-                    {money(result.manDay, 2)} labor
-                    {crewSupervisor ? ` + ${money(inputs.supervisorDay / inputs.crewSize, 2)} supervisor` : ""}, spread over {num(result.production)} squares
-                    {result.otHours > 0 ? ` (${num(result.pace)} sq straight time, plus the overtime hours at the same pace)` : ""}.
-                    Plus {money(inputs.otherOverhead, 2)} overhead = {money(result.allIn, 2)} per square.
-                    {crewSupervisor
-                      ? ""
-                      : ` The ${money(inputs.supervisorDay, 0)} supervisor day stays on the sub.`}
-                  </p>
-                </div>
-              </div>
-            </details>
+            {showMath ? (
+              <>
+            <h3 className="mt-5 font-display text-xl">Breakdown</h3>
+            <dl className="mt-2 space-y-2 text-sm">
+              <Row label="Straight time" value={money(result.straightCost, 2)} />
+              <Row label="Overtime wages" value={money(result.otWage, 2)} />
+              <Row label="Overtime burden" value={money(result.otBurden, 2)} />
+              <Row label="Paid hours" value={`${num(result.regularHours, 1)} + ${num(result.otHours, 1)} OT`} />
+              <Row label="Blended rate" value={`${money(result.rate, 2)} / hr`} />
+              <Row label="Cost per man-day" value={money(result.manDay, 2)} />
+              <Row
+                label="Supervisor"
+                value={
+                  crewSupervisor
+                    ? `${money(inputs.supervisorDay, 0)} / day on the crew`
+                    : `${money(inputs.supervisorDay, 0)} / day on the sub`
+                }
+              />
+              <Row label="Production" value={`${num(result.production)} sq / man / day`} />
+              <Row label="Labor before overhead" value={`${money(result.wagePerSq, 2)} / sq`} />
+              <Row label="Other overhead" value={`${money(inputs.otherOverhead, 2)} / sq`} />
+              <Row label="All-in labor cost" value={`${money(result.allIn, 2)} / sq`} strong />
+            </dl>
+              </>
+            ) : null}
         </section>
 
-        <section className="rounded-card border border-line bg-surface p-4 sm:p-5">
+        <section className="min-w-0 rounded-card border border-line bg-surface p-4 sm:p-5">
             <h2 className="font-display text-2xl">Cost vs production</h2>
             <p className="mb-2 text-sm text-muted">All-in cost as the day’s squares change. The dot is this day.</p>
-            <div className="h-56 w-full">
+            <div className="h-56 w-full min-w-0">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={curve} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                   <CartesianGrid stroke="var(--color-line)" vertical={false} />
-                  <XAxis dataKey="p" tick={{ fill: "var(--color-muted)", fontSize: 12 }} />
-                  <YAxis tick={{ fill: "var(--color-muted)", fontSize: 12 }} width={48} />
+                  <XAxis dataKey="p" minTickGap={28} tick={{ fill: "var(--color-muted)", fontSize: 11 }} />
+                  <YAxis width={44} tick={{ fill: "var(--color-muted)", fontSize: 11 }} />
                   <Tooltip
                     contentStyle={{
                       background: "var(--color-surface)",
@@ -508,7 +618,7 @@ export function Calculator() {
         <div>
         <p className="mt-3 text-sm text-muted">These set the numbers behind the choices above. Dim dials are not used by the choice you have selected.</p>
         <h3 className="mt-6 text-sm font-medium tracking-wide text-muted uppercase">Labor</h3>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <SimpleDial label="Burdened rate" value={String(inputs.burdenedRate)} options={OPTIONS.burdenedRate} hint="Straight time." live={ot === "base"} onChange={(v) => set("burdenedRate", Number(v))} />
           <SimpleDial label="Regional" value={String(inputs.regional)} options={OPTIONS.regional} live onChange={(v) => set("regional", Number(v))} />
           <SimpleDial label="Hours per day" value={String(inputs.hoursPerDay)} options={OPTIONS.hoursPerDay} live onChange={(v) => set("hoursPerDay", Number(v))} />
@@ -520,13 +630,13 @@ export function Calculator() {
           <SimpleDial label="Fast production" value={String(inputs.aggressiveProd)} options={OPTIONS.production} live={prod === "aggressive"} onChange={(v) => set("aggressiveProd", Number(v))} />
         </div>
         <h3 className="mt-6 text-sm font-medium tracking-wide text-muted uppercase">Subcontractor</h3>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <SimpleDial label="Low quote" value={String(inputs.subLow)} options={OPTIONS.quote} live onChange={(v) => set("subLow", Number(v))} />
           <SimpleDial label="High quote" value={String(inputs.subHigh)} options={OPTIONS.quote} live onChange={(v) => set("subHigh", Number(v))} />
           <SimpleDial label="Hidden cost" value={String(inputs.hiddenCost)} options={OPTIONS.hiddenCost} live={basis === "true"} onChange={(v) => set("hiddenCost", Number(v))} />
         </div>
         <h3 className="mt-6 text-sm font-medium tracking-wide text-muted uppercase">Overtime</h3>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <SimpleDial label="Overtime hours" value={String(inputs.otHours)} options={OPTIONS.otHours} live={ot === "current"} onChange={(v) => set("otHours", Number(v))} />
           <SimpleDial label="Longer overtime" value={String(inputs.highOtHours)} options={OPTIONS.otHours} live={ot === "high"} onChange={(v) => set("highOtHours", Number(v))} />
           <SimpleDial label="OT multiplier" value={String(inputs.otMultiplier)} options={OPTIONS.multiplier} live={ot !== "base"} onChange={(v) => set("otMultiplier", Number(v))} />

@@ -1,18 +1,18 @@
 @import "tailwindcss";
 
 @theme {
-  --color-bg: #f3efe6;
-  --color-ink: #1c1915;
-  --color-surface: #fffcf7;
-  --color-muted: #6f675e;
-  --color-line: #e3d9cc;
-  --color-accent: #b4532a;
-  --color-accent-ink: #fff8f3;
-  --color-good: #1d6b48;
+  --color-bg: #f4f6f8;
+  --color-ink: #1b2430;
+  --color-surface: #ffffff;
+  --color-muted: #526072;
+  --color-line: #e3e8ee;
+  --color-accent: #0f766e;
+  --color-accent-ink: #ffffff;
+  --color-good: #0f766e;
   --color-good-on-dark: #9ddeb8;
   --color-warn: #8a5a10;
   --color-warn-on-dark: #f0c36a;
-  --color-bad: #8f2d2d;
+  --color-bad: #9f2d2d;
   --color-bad-on-dark: #f0a3a3;
   --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Source Serif 4", Georgia, serif;
@@ -26,9 +26,7 @@
   }
 
   body {
-    background:
-      radial-gradient(ellipse 70% 40% at 50% -10%, rgba(180, 83, 42, 0.16), transparent 60%),
-      var(--color-bg);
+    background: var(--color-bg);
     color: var(--color-ink);
     font-family: var(--font-sans);
   }
@@ -71,7 +69,24 @@
 }
 
 .masthead {
-  background: linear-gradient(180deg, #2a241e 0%, #1c1915 72%);
+  background: color-mix(in srgb, var(--color-surface) 88%, transparent);
+  color: var(--color-ink);
+  border-bottom: 1px solid var(--color-line);
+  backdrop-filter: blur(16px);
+}
+
+html[data-theme="night"] {
+  --color-bg: #12161c;
+  --color-ink: #f3f6f8;
+  --color-surface: #1c232c;
+  --color-muted: #b7c0ca;
+  --color-line: #2e3844;
+  --color-accent: #7ee0cf;
+  --color-accent-ink: #10211c;
+  --color-good: #7ee0cf;
+  --color-warn: #e2b15a;
+  --color-bad: #f0a0a0;
+  color-scheme: dark;
 }
 
 .dial-needle {
