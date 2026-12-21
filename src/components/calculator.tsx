@@ -435,7 +435,7 @@ export function Calculator() {
         <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2.5 sm:px-6">
           <div className="min-w-0 flex-1">
             <h1 className="truncate font-display text-xl leading-none tracking-tight sm:text-2xl">Workforce vs sub</h1>
-            <p className="mt-1 text-xs font-medium text-accent">Single-ply roofing</p>
+            <p className="mt-1 text-xs font-medium text-accent">Labor cost</p>
           </div>
           <HowTo />
           <ThemeToggle />

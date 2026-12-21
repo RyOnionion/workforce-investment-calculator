@@ -106,7 +106,7 @@ html[data-theme="night"] {
   backdrop-filter: blur(18px) saturate(1.15);
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, white 80%, transparent),
-    0 22px 50px -32px rgba(28, 25, 21, 0.75);
+    0 22px 50px -32px rgba(27, 36, 48, 0.55);
 }
 
 .fold {

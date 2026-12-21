@@ -153,23 +153,22 @@ export function currentOtDay(inputs: ModelInputs): DayPay {
 }
 
 /**
- * High overtime: extra hours are priced on the already-burdened crew rate,
- * then burden is applied again when the switch is on.
+ * Long day: same overtime rule as the current day, using the longer hour count.
+ * Premium is on the base wage. Burden is added once when the switch is on.
  */
 export function highOtDay(inputs: ModelInputs): DayPay {
   const ot = Math.max(0, finite(inputs.highOtHours));
+  if (ot <= 0) return baseDay(inputs);
   const base = finite(inputs.crewBaseWage) * finite(inputs.regional, 1);
   const burden = finite(inputs.crewBurden);
-  const typical = base * (1 + burden);
-  if (ot <= 0 || typical <= 0) return baseDay(inputs);
   return payDay(
     inputs.hoursPerDay,
     ot,
-    typical,
-    typical * finite(inputs.otMultiplier, 1.5),
+    base * (1 + burden),
+    base * finite(inputs.otMultiplier, 1.5),
     burden,
     inputs.burdenOnOt,
-    `${hourPhrase(ot)} of overtime, priced on the crew’s already-burdened rate and scaled by the regional multiplier. Burden is applied again when that switch is on.`,
+    `${hourPhrase(ot)} of overtime, priced on the crew base wage and scaled by the regional multiplier. Burden is added once when that switch is on.`,
   );
 }
 
