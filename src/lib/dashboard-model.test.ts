@@ -1,15 +1,51 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { applyBurdenProfile, applyFederalWageBases, applyManualUnion, applyRate, applyRateProfile, applyUnionScale, assumptionStatus, blendedWage, buildDashboard, burdenWarnings, classifyPosition, classificationConfirmed, compareCrewSizes, compareRateVersions, compareScenarios, defaultBurdenProfiles, defaultCrews, defaultLibrary, defaultRateProfiles, defaultState, editSubAmount, explainCostGap, foremanCount, normalizeState, optimizeCrews, optimizerRequestFromState, positionCountsAsForeman, productionSensitivity, rateFlag, rateTransparency, referenceScenarios, regionalProblem, scenarioProblems, selectLaborClass, selectMarket, sensitivityNarrative, strategySlices, unionNotice, updateSubLine, withLaborClass, withMarket, withWorkerProduction } from "./dashboard-model.ts";
+import { applyBurdenProfile, applyFederalWageBases, applyHoursProduction, applyManualUnion, applyProjectOverrides, applyRate, applyRateProfile, applySchedule, applyUnionScale, assumptionStatus, blendedWage, buildDashboard, burdenWarnings, classifyPosition, classificationConfirmed, compareCrewSizes, compareRateVersions, compareScenarios, defaultBurdenProfiles, defaultCrews, defaultLibrary, defaultRateProfiles, defaultState, editSubAmount, explainCostGap, foremanCount, hoursProductionMatrix, modelProject, normalizeState, optimizeCrews, optimizerRequestFromState, positionCountsAsForeman, productionSensitivity, QUICK_BURDEN, rateFlag, rateTransparency, referenceScenarios, scenarioProblems, scheduleSummary, selectLaborClass, selectMarket, selectWorkType, sensitivityNarrative, strategySlices, updateSubLine, withCrewSize, withLaborClass, withMarket, withUniformWage, withWorkerProduction, wagesAreUniform } from "./dashboard-model.ts";
 
 describe("workforce iq dashboard", () => {
   it("keeps the straight-time quote comparison from the existing model", () => {
     const result = buildDashboard(defaultState());
-    assert.ok(Math.abs(result.selfPerSq - 179) < 0.02, String(result.selfPerSq));
+    const wage = 37.75;
+    assert.equal(QUICK_BURDEN, 0.4);
+    assert.ok(Math.abs(result.burden - 0.4) < 0.0001);
+    assert.ok(Math.abs(result.burdenedRate - wage * 1.4) < 0.01);
+    assert.ok(Math.abs(result.selfPerSq - (wage * 1.4 * 8 * 8) / 16 - 1) < 0.02, String(result.selfPerSq));
     assert.ok(Math.abs(result.subPerSq - 481.25) < 0.02, String(result.subPerSq));
     assert.equal(result.cheaper, "self");
-    assert.ok(Math.abs(result.burdenedRate - 44.5) < 0.01);
     assert.equal(result.statusLabel, "Estimating assumption");
+  });
+
+  it("changes crew size and a uniform wage without moving production", () => {
+    const start = defaultState();
+    const mixed = {
+      ...start,
+      positions: [
+        { id: "f", role: "Foreman", headcount: 1, wage: 40 },
+        { id: "i", role: "Installer", headcount: 7, wage: 30 },
+      ],
+      crewProduction: 16,
+    };
+    assert.equal(wagesAreUniform(mixed.positions), false);
+    const sized = withCrewSize(mixed, 6);
+    assert.equal(sized.positions[0].wage, 40);
+    assert.equal(sized.positions[1].wage, 30);
+    assert.equal(sized.positions[0].headcount + sized.positions[1].headcount, 6);
+    assert.equal(sized.crewProduction, 16);
+    assert.equal(mixed.positions[1].headcount, 7);
+    const flat = withUniformWage(sized, 32);
+    assert.equal(wagesAreUniform(flat.positions), true);
+    assert.ok(flat.positions.every((position) => position.wage === 32));
+    assert.equal(flat.positions[0].headcount + flat.positions[1].headcount, 6);
+    assert.equal(flat.crewProduction, 16);
+    assert.equal(sized.positions[0].wage, 40);
+    const priced = buildDashboard(flat);
+    assert.ok(Math.abs(priced.blendedWage - 32) < 0.001);
+    assert.ok(Math.abs(priced.burden - QUICK_BURDEN) < 0.0001);
+    assert.ok(Math.abs(priced.burdenedRate - 32 * 1.4) < 0.01);
+    assert.equal(priced.crewSquares, 16);
+    const hours = { ...flat, hoursPerDay: 10, ot: "current" as const, otHours: 2 };
+    assert.equal(buildDashboard(hours).crewSquares, 16);
+    assert.ok(buildDashboard(hours).selfDay > priced.selfDay);
   });
 
   it("weights wages by headcount", () => {
@@ -60,12 +96,53 @@ describe("workforce iq dashboard", () => {
     assert.ok(Math.abs(withExclusions.selfPerSq - base.selfPerSq) < 0.001);
   });
 
+  it("prices a foreman as ordinary crew labor and leaves company supervision separate", () => {
+    const fresh = defaultState();
+    assert.ok(Math.abs(buildDashboard(fresh).burdenedRate - 37.75 * 1.4) < 0.01);
+    const state = {
+      ...fresh,
+      otherOverhead: 0,
+      consumables: 0,
+      selfSupervision: 500,
+      positions: [
+        { id: "f", role: "Foreman", headcount: 1, wage: 40 },
+        { id: "i", role: "Installer", headcount: 3, wage: 30 },
+      ],
+      crewProduction: 16,
+    };
+    const withForeman = buildDashboard(state);
+    const withoutForeman = buildDashboard({ ...state, positions: [state.positions[1]] });
+    const percent = fresh.burdenLines.find((line) => line.id === "other")?.percent ?? 0;
+    const foremanDay = 40 * 8 * (1 + percent);
+    assert.ok(Math.abs(withForeman.selfDay - withoutForeman.selfDay - foremanDay) < 0.05);
+    assert.equal(withForeman.crewSquares, 16);
+    assert.equal(withoutForeman.crewSquares, 16);
+    const supervision = withForeman.parts.find((part) => part.label === "Supervision")?.self ?? 0;
+    const supervisionWithout = withoutForeman.parts.find((part) => part.label === "Supervision")?.self ?? 0;
+    assert.ok(Math.abs(supervision - 500 / 16) < 0.001);
+    assert.ok(Math.abs(supervisionWithout - supervision) < 0.001);
+    const labor = withForeman.parts.find((part) => part.label === "Labor cost")?.self ?? 0;
+    assert.ok(labor > 0);
+    assert.ok(Math.abs(labor * 16 - (40 + 90) * 8) < 0.05);
+    const noForeman = compareCrewSizes({ ...state, positions: [{ id: "i", role: "Installer", headcount: 4, wage: 30 }], minForemen: 2, minForemenConfirmed: true }, [], { mode: "same", squaresPerWorker: null });
+    assert.equal(noForeman.cards[0].eligibility, "ELIGIBLE");
+    assert.equal(noForeman.cards[0].production, 16);
+    assert.equal(noForeman.cards[1].production, 16);
+    assert.ok(Math.abs(noForeman.cards[0].selfPerSq - buildDashboard({ ...state, positions: noForeman.cards[0].positions }).selfPerSq) < 0.001);
+    const saved = normalizeState(state);
+    assert.equal(saved.positions[0].role, "Foreman");
+    assert.equal(saved.positions[0].wage, 40);
+    assert.equal(saved.selfSupervision, 500);
+    assert.equal(saved.crewProduction, 16);
+    assert.ok(Math.abs(buildDashboard(saved).selfPerSq - withForeman.selfPerSq) < 0.001);
+  });
+
   it("applies a library rate only when asked", () => {
     const [estimating] = defaultLibrary();
     const changed = applyRate(defaultState(), { ...estimating, value: 60, status: "verified" });
     assert.equal(changed.rateStatus, "verified");
     assert.ok(Math.abs(buildDashboard(changed).burdenedRate - 60) < 0.05);
-    assert.ok(Math.abs(buildDashboard(defaultState()).burdenedRate - 44.5) < 0.01);
+    assert.ok(Math.abs(buildDashboard(defaultState()).burdenedRate - 37.75 * 1.4) < 0.01);
   });
 
   it("loads the Chicago roofers package without marking it a verified company rate", () => {
@@ -78,10 +155,13 @@ describe("workforce iq dashboard", () => {
     assert.ok(Math.abs(dallas.burdenedRate - 29.71) < 0.001);
   });
 
-  it("scales crew squares when overtime hours are paid", () => {
+  it("does not scale crew squares when overtime hours are paid", () => {
+    const base = buildDashboard(defaultState());
     const result = buildDashboard({ ...defaultState(), ot: "current", otHours: 2 });
-    assert.ok(Math.abs(result.crewSquares - 20) < 0.05, String(result.crewSquares));
-    assert.ok(Math.abs(result.straightCrewSquares - 16) < 0.05);
+    assert.equal(result.crewSquares, 16);
+    assert.equal(result.straightCrewSquares, 16);
+    assert.ok(result.selfDay > base.selfDay);
+    assert.match(result.productionNote ?? "", /does not change/);
   });
 
   it("prices each position and weights the blended burdened rate", () => {
@@ -135,13 +215,14 @@ describe("workforce iq dashboard", () => {
     assert.ok(Math.abs(sub - result.subPerSq) < 0.02, String(sub));
   });
 
-  it("prices a long day with burden once and scales squares with the extra hours", () => {
+  it("prices a long day with burden once and does not scale squares", () => {
     const result = buildDashboard({ ...defaultState(), ot: "high", highOtHours: 4 });
-    const burden = 44.5 / 37.75 - 1;
-    const manDay = 44.5 * 8 + 37.75 * 1.5 * 4 * (1 + burden);
-    const squares = 16 * (12 / 8);
-    assert.ok(Math.abs(result.crewSquares - squares) < 0.05);
-    assert.ok(Math.abs(result.selfPerSq - (manDay * 8) / squares - 1) < 0.05, String(result.selfPerSq));
+    const burden = QUICK_BURDEN;
+    const wage = 37.75;
+    const burdened = wage * (1 + burden);
+    const manDay = burdened * 8 + wage * 1.5 * 4 * (1 + burden);
+    assert.equal(result.crewSquares, 16);
+    assert.ok(Math.abs(result.selfPerSq - (manDay * 8) / 16 - 1) < 0.05, String(result.selfPerSq));
   });
 
   it("does not mark up a flat hourly benefit by the overtime premium", () => {
@@ -157,8 +238,8 @@ describe("workforce iq dashboard", () => {
     state.otHours = 2;
     const result = buildDashboard(state);
     const labor = (40 + 5) * 8 + 40 * 1.5 * 2 + 5 * 2;
-    const squares = 10 * (10 / 8);
-    assert.ok(Math.abs(result.selfPerSq - labor / squares) < 0.02, String(result.selfPerSq));
+    assert.equal(result.crewSquares, 10);
+    assert.ok(Math.abs(result.selfPerSq - labor / 10) < 0.02, String(result.selfPerSq));
   });
 
   it("keeps company equipment out of the in-house total until excluded costs are included", () => {
@@ -186,8 +267,9 @@ describe("workforce iq dashboard", () => {
     const overtime = buildDashboard({ ...base, travelPay: "overtime" });
     const unpaid = buildDashboard({ ...base, travelPay: "none" });
     const noHours = buildDashboard({ ...base, travelPay: "regular", paidTravelHours: 0 });
-    const regularWage = (44.5 * 2 * 8) / 16;
-    const overtimeWage = (44.5 * 1.5 * 2 * 8) / 16;
+    const rate = buildDashboard(defaultState()).burdenedRate;
+    const regularWage = (rate * 2 * 8) / 16;
+    const overtimeWage = (rate * 1.5 * 2 * 8) / 16;
     const perDiem = (50 * 8) / 16;
     assert.ok(Math.abs(regular.selfPerSq - noHours.selfPerSq - regularWage) < 0.05, String(regular.selfPerSq));
     assert.ok(Math.abs(overtime.selfPerSq - noHours.selfPerSq - overtimeWage) < 0.05, String(overtime.selfPerSq));
@@ -219,15 +301,20 @@ describe("workforce iq dashboard", () => {
   });
 
   it("does not treat the open-shop wage as a Phoenix or Atlanta union rate", () => {
-    const phoenix = withLaborClass({ ...defaultState(), market: "Phoenix" }, "Union");
-    const atlanta = withMarket({ ...defaultState(), laborClass: "Union" }, "Atlanta");
-    assert.equal(unionNotice(phoenix), "Verified union rate unavailable.");
-    assert.equal(unionNotice(atlanta), "Verified union rate unavailable.");
+    const open = defaultState();
+    const phoenix = withLaborClass({ ...open, market: "Phoenix" }, "Union");
+    const atlanta = withMarket({ ...open, laborClass: "Union" }, "Atlanta");
     assert.equal(phoenix.positions[0].wage, 37.75);
+    assert.equal(atlanta.positions[0].wage, 37.75);
     assert.equal(phoenix.rateStatus, "assumption");
-    const chicago = withLaborClass({ ...defaultState(), market: "Chicago" }, "Union");
+    assert.equal(phoenix.laborClass, "Union");
+    assert.equal(atlanta.market, "Atlanta");
+    assert.equal(atlanta.laborClass, "Union");
+    const chicago = withLaborClass({ ...open, market: "Chicago" }, "Union");
     assert.equal(chicago.market, "Chicago");
-    assert.ok(Math.abs(chicago.positions[0].wage - 53.75) < 0.001);
+    assert.equal(chicago.laborClass, "Union");
+    assert.equal(chicago.positions[0].wage, 37.75);
+    assert.ok(Math.abs(buildDashboard(chicago).selfPerSq - buildDashboard(open).selfPerSq) < 0.001);
     const manual = applyManualUnion({
       ...phoenix,
       manualUnion: { wage: 41, benefit: 9, source: "Local dispatch sheet", effectiveDate: "2026-06-01", laborClass: "Union", jurisdiction: "Phoenix" },
@@ -235,23 +322,24 @@ describe("workforce iq dashboard", () => {
     assert.equal(manual.positions[0].wage, 41);
     assert.ok(Math.abs(buildDashboard(manual).burdenedRate - 50) < 0.02);
     assert.equal(manual.rateStatus, "verified");
-    assert.equal(regionalProblem(0), regionalProblem(0));
   });
 
-  it("rejects a regional factor of zero instead of treating it as one", () => {
+  it("ignores a stored regional factor instead of changing the wage", () => {
     const valid = buildDashboard(defaultState());
     const zeroState = { ...defaultState(), regional: 0 as number | null };
     const zero = buildDashboard(zeroState);
     const blank = buildDashboard({ ...defaultState(), regional: null });
     const negative = buildDashboard({ ...defaultState(), regional: -1 });
-    assert.equal(regionalProblem(0), "Regional factor must be greater than zero. This value is not used.");
-    assert.equal(zero.blocked, regionalProblem(0));
-    assert.ok(!Number.isFinite(zero.selfPerSq));
-    assert.ok(!Number.isFinite(blank.selfPerSq));
-    assert.ok(!Number.isFinite(negative.selfPerSq));
-    assert.ok(Math.abs(valid.selfPerSq - 179) < 0.02);
+    const boosted = buildDashboard({ ...defaultState(), regional: 1.2 });
+    assert.equal(zero.blocked, null);
+    assert.equal(blank.blocked, null);
+    assert.equal(negative.blocked, null);
+    assert.ok(Math.abs(zero.selfPerSq - valid.selfPerSq) < 0.001);
+    assert.ok(Math.abs(blank.selfPerSq - valid.selfPerSq) < 0.001);
+    assert.ok(Math.abs(negative.selfPerSq - valid.selfPerSq) < 0.001);
+    assert.ok(Math.abs(boosted.selfPerSq - valid.selfPerSq) < 0.001);
     assert.equal(zeroState.regional, 0);
-    assert.equal(burdenWarnings(defaultState().burdenLines).length >= 0, true);
+    assert.ok(Math.abs(valid.selfPerSq - (37.75 * 1.4 * 8 * 8) / 16 - 1) < 0.02);
   });
 
   it("prices drivers and passengers separately and does not change a rate that is below minimum wage", () => {
@@ -260,7 +348,7 @@ describe("workforce iq dashboard", () => {
     const passengers = buildDashboard({ ...traveling, passengerCount: 1, passengerHours: 2, passengerPayPercent: 0.5, driverCount: 0 });
     const both = buildDashboard({ ...traveling, driverCount: 1, driverHours: 2, passengerCount: 1, passengerHours: 2, passengerPayPercent: 0.5 });
     const quiet = buildDashboard(traveling);
-    const burden = 44.5 / 37.75 - 1;
+    const burden = QUICK_BURDEN;
     const driverCost = 37.75 * 2 + 37.75 * 0.5 * 2 + burden * (37.75 * 2 + 37.75 * 0.5 * 2);
     const passengerCost = driverCost * 0.5;
     assert.ok(Math.abs(drivers.travel.driverWages - 75.5) < 0.02);
@@ -293,7 +381,7 @@ describe("workforce iq dashboard", () => {
     assert.equal(rows[0].state.positions[0].wage, 37.75);
     assert.ok(Math.abs(first[0].unitCost - local.selfPerSq) < 0.001);
     assert.ok(Math.abs(first[0].dayCost - local.selfDay) < 0.001);
-    assert.ok(Math.abs(first[0].result.laborCostPerHour - 44.5) < 0.02);
+    assert.ok(Math.abs(first[0].result.laborCostPerHour - 37.75 * 1.4) < 0.02);
     assert.ok(Math.abs(first[0].result.laborHoursPerSq - 4) < 0.001);
     assert.ok(Math.abs(first[2].unitCost - sub.subPerSq) < 0.001);
     assert.notEqual(first[0].unitCost, second[0].unitCost);
@@ -354,8 +442,9 @@ describe("workforce iq dashboard", () => {
     const unapproved = optimizeCrews(state, { ...request, productivity: "per-worker", squaresPerWorker: null });
     assert.equal(unapproved.crews.length, 0);
     assert.match(unapproved.note ?? "", /None was invented/);
-    const uncovered = optimizeCrews(state, { ...request, minSupervisors: 1 });
-    assert.equal(uncovered.crews.length, 0);
+    const uncovered = optimizeCrews(state, { ...request, minSupervisors: 1, roles: request.roles.map((role) => ({ ...role, supervisor: false })) });
+    assert.deepEqual(uncovered.crews.map((crew) => crew.headcount), [6, 7, 8]);
+    assert.equal(uncovered.note, null);
     const stated = optimizeCrews(state, { ...request, productivity: "per-worker", squaresPerWorker: 2 });
     assert.equal(stated.crews.find((crew) => crew.headcount === 6)?.crewProduction, 12);
     assert.equal(stated.crews.find((crew) => crew.headcount === 8)?.crewProduction, 16);
@@ -375,7 +464,8 @@ describe("workforce iq dashboard", () => {
     assert.equal(legacy.minForemenConfirmed, false);
     const titled = compareCrewSizes({ ...state, positions: [{ id: "l", role: "Lead Roofer", headcount: 4, wage: 32 }, { id: "r", role: "Roofer", headcount: 4, wage: 27 }] }, defaultCrews(), { mode: "same", squaresPerWorker: null });
     assert.equal(titled.cards.map((card) => card.headcount).join(","), "8,7,9");
-    assert.match(titled.assumption, /unconfirmed/i);
+    assert.match(titled.assumption, /Illustrative/);
+    assert.doesNotMatch(titled.assumption, /foreman minimum|supervision requirement/i);
     assert.equal(foremanCount(titled.cards[1].positions), 0);
 
     const crew = {
@@ -398,8 +488,10 @@ describe("workforce iq dashboard", () => {
     assert.ok(Math.abs(reduced.cards[0].selfPerSq - priced.selfPerSq) < 0.001);
     assert.equal(priced.crewSquares, 16);
     const leadOnly = classifyPosition({ id: "l", role: "Lead Roofer", headcount: 2, wage: 32 }, "Lead Installer");
-    assert.equal(leadOnly.countsAsForeman, false);
-    assert.equal(leadOnly.countsAsProduction, true);
+    assert.equal(leadOnly.classification, "Lead Installer");
+    assert.equal(leadOnly.countsAsForeman, undefined);
+    assert.equal(leadOnly.countsAsProduction, undefined);
+    assert.equal(leadOnly.wage, 32);
 
     const open = { ...crew, minForemen: 0, minForemenConfirmed: true, positions: [crew.positions[0], { ...crew.positions[2], headcount: 1 }] };
     const dropped = compareCrewSizes(open, [], { mode: "same", squaresPerWorker: null });
@@ -407,11 +499,11 @@ describe("workforce iq dashboard", () => {
     assert.equal(dropped.cards[1].feasible, true);
 
     const strict = compareCrewSizes({ ...crew, minForemen: 2 }, [], { mode: "same", squaresPerWorker: null });
-    assert.equal(strict.cards[0].feasible, false);
-    assert.match(strict.cards[0].missing ?? "", /NOT ELIGIBLE: SUPERVISION REQUIREMENT/);
-    assert.match(strict.cards[0].missing ?? "", /minimum is 2/);
-    assert.equal(strict.cards[1].ranked, false);
-    assert.equal(strict.cards[2].ranked, false);
+    assert.equal(strict.cards[0].feasible, true);
+    assert.equal(strict.cards[0].eligibility, "ELIGIBLE");
+    assert.doesNotMatch(strict.cards[0].missing ?? "", /SUPERVISION/);
+    assert.equal(strict.cards[1].feasible, true);
+    assert.ok(Math.abs(strict.cards[0].selfPerSq - priced.selfPerSq) < 0.001);
 
     const traveling = { ...crew, deployment: "traveling" as const, lodging: 0, mileage: 0, vehicles: 0, mobilization: 0, perDiem: 50 };
     const away = compareCrewSizes(traveling, [], { mode: "same", squaresPerWorker: null });
@@ -500,11 +592,12 @@ describe("workforce iq dashboard", () => {
     assert.equal(larger.ranked, true);
     const missing = compareCrewSizes(crew, [], { mode: "per-worker", squaresPerWorker: null });
     assert.equal(missing.cards[1].eligibility, "PRODUCTION ASSUMPTION REQUIRED");
-    const blocked = compareCrewSizes({ ...crew, minForemen: 2 }, [], { mode: "same", squaresPerWorker: null });
-    assert.equal(blocked.cards[0].eligibility, "NOT ELIGIBLE");
-    assert.match(blocked.cards[0].missing ?? "", /NOT ELIGIBLE: SUPERVISION REQUIREMENT/);
+    const ignored = compareCrewSizes({ ...crew, minForemen: 2 }, [], { mode: "same", squaresPerWorker: null });
+    assert.equal(ignored.cards[0].eligibility, "ELIGIBLE");
+    assert.ok(Math.abs(ignored.cards[0].selfPerSq - live.selfPerSq) < 0.001);
+    assert.doesNotMatch(ignored.cards[0].missing ?? "", /SUPERVISION/);
     const negative = compareCrewSizes({ ...crew, minForemen: -1 }, [], { mode: "same", squaresPerWorker: null });
-    assert.equal(negative.cards[0].eligibility, "NOT ELIGIBLE");
+    assert.equal(negative.cards[0].eligibility, "ELIGIBLE");
     assert.equal(crew.minForemen, 1);
   });
 
@@ -635,9 +728,10 @@ describe("workforce iq dashboard", () => {
     const regional = clean(0);
     regional.positions = [{ id: "w", role: "Roofer", headcount: 1, wage: 30 }];
     regional.crewProduction = 8;
-    assert.ok(Math.abs(buildDashboard({ ...regional, regional: 1.2 }).selfDay - 288) < 0.001);
+    assert.ok(Math.abs(buildDashboard({ ...regional, regional: 1.2 }).selfDay - 240) < 0.001);
     const zeroRegional = { ...regional, regional: 0 };
-    assert.equal(buildDashboard(zeroRegional).blocked, regionalProblem(0));
+    assert.equal(buildDashboard(zeroRegional).blocked, null);
+    assert.ok(Math.abs(buildDashboard(zeroRegional).selfDay - 240) < 0.001);
     assert.equal(zeroRegional.regional, 0);
     const first = clean(0);
     first.positions = [{ id: "w", role: "Roofer", headcount: 8, wage: 30 }];
@@ -780,7 +874,7 @@ describe("workforce iq dashboard", () => {
     const live = buildDashboard(state);
     const narrative = sensitivityNarrative(state);
     assert.match(narrative.at ?? "", /16\.00 SQ\/day/);
-    assert.match(narrative.at ?? "", /\$179\.00\/SQ/);
+    assert.match(narrative.at ?? "", /\$212\.40\/SQ/);
     assert.match(narrative.crossover ?? "", new RegExp(live.breakEven.toFixed(2)));
     assert.equal(narrative.subMoves, false);
     assert.ok(productionSensitivity(state).points.every((point) => Math.abs(point.subPerSq - live.subPerSq) < 0.001));
@@ -822,13 +916,17 @@ describe("workforce iq dashboard", () => {
       ],
     };
     const guarded = compareCrewSizes(foremen, defaultCrews(), { mode: "same", squaresPerWorker: null });
-    assert.equal(guarded.cards[1].composition, "2 Foreman");
-    assert.equal(guarded.cards[2].composition, "2 Foreman, 2 Installer");
+    assert.equal(guarded.cards[1].composition, "1 Foreman, 1 Installer");
+    assert.equal(guarded.cards[2].composition, "3 Foreman, 1 Installer");
+    assert.equal(guarded.cards[1].feasible, true);
     assert.doesNotMatch(guarded.cards[2].composition, /8 Installer/);
     const lone = compareCrewSizes({ ...state, minForemen: 1, minForemenConfirmed: true, positions: [{ id: "f", role: "Foreman", headcount: 1, wage: 45, classification: "Foreman", countsAsForeman: true, countsAsProduction: false }] }, defaultCrews(), { mode: "same", squaresPerWorker: null });
-    assert.match(lone.cards[1].missing ?? "", /NOT ELIGIBLE: SUPERVISION REQUIREMENT/);
+    assert.match(lone.cards[1].missing ?? "", /No crew of this size can be built/);
+    assert.doesNotMatch(lone.cards[1].missing ?? "", /SUPERVISION/);
     assert.equal(lone.cards[1].ranked, false);
     assert.equal(lone.cards[1].feasible, false);
+    assert.equal(lone.cards[2].composition, "2 Foreman");
+    assert.equal(lone.cards[2].feasible, true);
 
     const rows = referenceScenarios();
     const compared = compareScenarios(rows);
@@ -858,15 +956,19 @@ describe("workforce iq dashboard", () => {
     assert.equal(custom.positions[0].wage, 41);
     assert.equal(moved.positions[0].wage, 41);
     assert.equal(moved.laborClass, "Union");
-    assert.match(rateTransparency(moved).warning ?? "", /was not replaced/);
-    assert.equal(rateTransparency(moved).apply, "union");
+    assert.equal(rateTransparency(moved).warning, null);
+    assert.equal(rateTransparency(moved).unavailable, null);
+    assert.equal(rateTransparency(moved).apply, null);
+    const beforeCost = buildDashboard(custom).selfPerSq;
+    assert.ok(Math.abs(buildDashboard(moved).selfPerSq - beforeCost) < 0.001);
     const applied = applyUnionScale(moved, "chicago-local-11");
     assert.ok(Math.abs(applied.positions[0].wage - 53.75) < 0.001);
     assert.equal(rateTransparency(applied).warning, null);
     const prevailing = selectLaborClass(custom, "Prevailing Wage");
     assert.equal(prevailing.positions[0].wage, 41);
-    assert.equal(rateTransparency(prevailing).unavailable, "Verified rate unavailable.");
+    assert.equal(rateTransparency(prevailing).unavailable, null);
     assert.equal(rateTransparency(prevailing).apply, null);
+    assert.ok(Math.abs(buildDashboard(prevailing).selfPerSq - beforeCost) < 0.001);
     const blocked = buildDashboard({ ...defaultState(), positions: [{ id: "w", role: "Roofer", headcount: 8, wage: -10 }] });
     assert.match(blocked.blocked ?? "", /not changed to zero/);
   });
@@ -930,12 +1032,12 @@ describe("workforce iq dashboard", () => {
       assert.ok(Math.abs(result.subExcludedDay) < 0.001);
       assert.ok(Math.abs(result.subDay - 9500) < 0.001, String(result.subDay));
       assert.ok(Math.abs(result.subDay - result.subAdjusted * result.subcontractSquares) < 0.02);
-      assert.ok(Math.abs(result.breakEven - 2848 / (475 - 1)) < 0.001);
+      assert.ok(Math.abs(result.breakEven - (37.75 * 1.4 * 8 * 8) / (475 - 1)) < 0.001);
     }
     const slower = buildDashboard({ ...state, crewProduction: 16, subcontractProduction: 10 });
     assert.ok(Math.abs(slower.subDay - 5000) < 0.001);
     assert.ok(Math.abs(slower.subPerSq - 500) < 0.001);
-    assert.ok(Math.abs(slower.selfPerSq - 179) < 0.001);
+    assert.ok(Math.abs(slower.selfPerSq - (37.75 * 1.4 * 8 * 8) / 16 - 1) < 0.02);
     const faster = buildDashboard({ ...state, subcontractProduction: 25 });
     assert.ok(Math.abs(faster.subDay - 11750) < 0.001);
     assert.ok(Math.abs(faster.subPerSq - 470) < 0.001);
@@ -948,4 +1050,408 @@ describe("workforce iq dashboard", () => {
     assert.ok(Math.abs(unallocated.subDay - 9000) < 0.001);
     assert.match(unallocated.subCostLines.find((line) => line.id === "sub-direct")?.note ?? "", /not spread/);
   });
+
+  it("prices a 5x10 week with weekly overtime and does not invent production", () => {
+    const base = defaultState();
+    const lines = base.burdenLines.map((line) => ({ ...line, percent: line.id === "other" ? 0.35 : 0, hourly: 0 }));
+    const crew = {
+      ...base,
+      positions: [{ id: "crew", role: "Installer", headcount: 8, wage: 30 }],
+      burdenLines: lines,
+      otherOverhead: 0,
+      consumables: 0,
+      selfSupervision: 0,
+      subSupervision: 0,
+      lodging: 0,
+      perDiem: 0,
+      mileage: 0,
+      vehicles: 0,
+      mobilization: 0,
+      equipRental: 0,
+      equipOwnership: 0,
+      equipFuel: 0,
+      equipMaintenance: 0,
+      deployment: "local" as const,
+      crewProduction: 16,
+      otMultiplier: 1.5,
+      burdenOnOt: true,
+      weeklyOtAfter: 40,
+      dailyOtAfter: null,
+    };
+    const wages = selectMarket(crew, "Phoenix").positions[0].wage;
+    assert.equal(wages, 30);
+    const phoenix = selectMarket(crew, "Phoenix");
+    const union = selectLaborClass(crew, "Union");
+    const prevailing = selectLaborClass(crew, "Prevailing Wage");
+    assert.equal(union.positions[0].wage, 30);
+    assert.equal(prevailing.positions[0].wage, 30);
+    assert.equal(rateTransparency(prevailing).warning, null);
+    assert.equal(rateTransparency(union).unavailable, null);
+    assert.equal(rateTransparency(union).apply, null);
+    assert.ok(Math.abs(buildDashboard(phoenix).selfDay - buildDashboard(crew).selfDay) < 0.001);
+    assert.ok(Math.abs(buildDashboard(union).selfDay - buildDashboard(crew).selfDay) < 0.001);
+    const typed = selectWorkType(crew, "EPDM");
+    assert.equal(typed.workType, "EPDM");
+    assert.equal(typed.crewProduction, 16);
+    assert.equal(buildDashboard(typed).crewSquares, 16);
+    const week = applySchedule(typed, "5x10");
+    assert.equal(week.schedule, "5x10");
+    assert.equal(week.daysPerWeek, 5);
+    assert.equal(week.hoursPerDay, 8);
+    assert.equal(week.otHours, 2);
+    assert.equal(week.ot, "current");
+    assert.equal(week.crewProduction, 16);
+    assert.equal(week.weeklyOtAfter, 40);
+    assert.equal(week.otMultiplier, 1.5);
+    assert.match(scheduleSummary(week), /5×10 · 50 hours\/week · 40 regular \+ 10 overtime/);
+    const result = buildDashboard(week);
+    assert.equal(result.crewSquares, 16);
+    assert.ok(Math.abs(result.selfDay - 3564) < 0.02, String(result.selfDay));
+    assert.ok(Math.abs(result.selfDay * 5 - 17820) < 0.05);
+    const cards = compareCrewSizes(week, [], { mode: "same", squaresPerWorker: null });
+    assert.ok(Math.abs(cards.cards[0].selfPerSq - result.selfPerSq) < 0.001);
+    assert.equal(cards.cards[0].production, 16);
+    const six = applySchedule(crew, "6x10");
+    assert.equal(six.daysPerWeek, 6);
+    assert.ok(Math.abs(six.otHours * 6 - 20) < 0.001);
+    assert.equal(applySchedule(crew, "4x10").otHours, 0);
+    assert.equal(applySchedule(crew, "4x10").hoursPerDay, 10);
+    assert.equal(applySchedule(crew, "5x8").ot, "base");
+    const reloaded = normalizeState(week);
+    assert.equal(reloaded.schedule, "5x10");
+    assert.equal(reloaded.workType, "EPDM");
+    assert.equal(reloaded.productionBasis, "held");
+    assert.ok(Math.abs(buildDashboard(reloaded).selfDay - result.selfDay) < 0.001);
+    const open = selectLaborClass(selectMarket(week, "Chicago"), "Open Shop");
+    assert.equal(open.positions[0].wage, 30);
+    assert.equal(open.crewProduction, 16);
+    assert.ok(Math.abs(buildDashboard(open).selfDay - result.selfDay) < 0.001);
+    const stored = normalizeState({ ...open, market: "Phoenix", laborClass: "Union", workType: "EPDM", crewProduction: 16 });
+    assert.equal(stored.market, "Phoenix");
+    assert.equal(stored.laborClass, "Union");
+    assert.equal(stored.workType, "EPDM");
+    assert.equal(stored.schedule, "5x10");
+    assert.equal(stored.positions[0].wage, 30);
+    assert.equal(stored.crewProduction, 16);
+    assert.ok(Math.abs(buildDashboard(stored).selfDay - result.selfDay) < 0.001);
+    assert.ok(Math.abs(compareCrewSizes(stored, [], { mode: "same", squaresPerWorker: null }).cards[0].selfPerSq - result.selfPerSq) < 0.001);
+  });
+
+  it("prices hours and production independently and reconciles with the dashboard", () => {
+    const state = laborBoard();
+    const before = structuredClone(state);
+    const saved = { id: "saved", name: "Saved", savedAt: "2026-01-01", state: structuredClone(state) };
+    const matrix = hoursProductionMatrix(state);
+    const cell = (hours: number, production: number) => {
+      const found = matrix.cells.find((item) => item.paidHours === hours && item.production === production);
+      if (!found) throw new Error(`missing ${hours}h ${production} SQ`);
+      return found;
+    };
+    const eight = cell(8, 16);
+    const nine = cell(9, 16);
+    const ten = cell(10, 16);
+    const twelve = cell(12, 16);
+    const low = cell(8, 10);
+    const high = cell(8, 24);
+    assert.equal(eight.production, 16);
+    assert.equal(twelve.production, 16);
+    assert.equal(low.paidHours, 8);
+    assert.equal(high.paidHours, 8);
+    assert.equal(eight.overtimeHours, 0);
+    assert.equal(nine.overtimeHours, 1);
+    assert.equal(ten.overtimeHours, 2);
+    assert.equal(twelve.overtimeHours, 4);
+    assert.ok(Math.abs(eight.selfPerSq - 162) < 0.001, String(eight.selfPerSq));
+    assert.ok(Math.abs(nine.selfPerSq - 192.375) < 0.001, String(nine.selfPerSq));
+    assert.ok(Math.abs(ten.selfPerSq - 222.75) < 0.001, String(ten.selfPerSq));
+    assert.ok(Math.abs(twelve.selfPerSq - 283.5) < 0.001, String(twelve.selfPerSq));
+    assert.ok(twelve.selfPerSq > eight.selfPerSq);
+    assert.ok(Math.abs(low.selfPerSq - 259.2) < 0.001, String(low.selfPerSq));
+    assert.ok(Math.abs(high.selfPerSq - 108) < 0.001, String(high.selfPerSq));
+    assert.ok(low.selfPerSq > high.selfPerSq);
+    assert.equal(state.crewProduction, 16);
+    assert.equal(state.hoursPerDay, 8);
+    assert.deepEqual(state, before);
+    assert.equal(saved.state.crewProduction, 16);
+    assert.equal(saved.state.hoursPerDay, 8);
+
+    for (const item of matrix.cells) {
+      const priced = buildDashboard(applyHoursProduction(state, item.paidHours, item.production));
+      assert.ok(Math.abs(priced.selfPerSq - item.selfPerSq) < 0.001);
+      assert.ok(Math.abs(priced.subPerSq - item.subPerSq) < 0.001);
+      assert.equal(priced.crewSquares, item.production);
+      assert.ok(Math.abs(priced.paidHours - item.paidHours) < 0.001);
+      assert.equal(priced.subcontractSquares, 20);
+    }
+    const live = buildDashboard(state);
+    assert.equal(eight.current, true);
+    assert.ok(Math.abs(eight.selfPerSq - live.selfPerSq) < 0.001);
+    assert.ok(Math.abs(eight.laborHoursPerSq - live.laborHoursPerSq) < 0.001);
+    assert.ok(Math.abs(eight.breakEven - live.breakEven) < 0.001);
+    assert.ok(matrix.cells.filter((item) => item.paidHours === 8).every((item) => Math.abs(item.subPerSq - 475) < 0.001));
+    assert.ok(matrix.cells.filter((item) => item.production === 24).every((item) => Math.abs(item.subPerSq - 475) < 0.001));
+    assert.equal(state.subcontractProduction, 20);
+
+    const applied = applyHoursProduction(state, 12, 24);
+    assert.equal(state.crewProduction, 16);
+    assert.equal(state.hoursPerDay, 8);
+    assert.equal(applied.crewProduction, 24);
+    assert.equal(applied.productiveHours, null);
+    assert.equal(applied.subcontractProduction, 20);
+    assert.equal(saved.state.subcontractProduction, 20);
+    const appliedResult = buildDashboard(applied);
+    assert.ok(Math.abs(appliedResult.selfPerSq - cell(12, 24).selfPerSq) < 0.001);
+    assert.equal(appliedResult.crewSquares, 24);
+    assert.ok(Math.abs(appliedResult.paidHours - 12) < 0.001);
+
+    const home = defaultState();
+    const homeLive = buildDashboard(home);
+    const homeCell = hoursProductionMatrix(home).cells.find((item) => item.paidHours === 8 && item.production === 16);
+    assert.equal(homeCell?.current, true);
+    assert.ok(Math.abs((homeCell?.selfPerSq ?? 0) - homeLive.selfPerSq) < 0.001);
+    assert.ok(Math.abs((homeCell?.subPerSq ?? 0) - homeLive.subPerSq) < 0.001);
+    assert.ok(Math.abs((homeCell?.breakEven ?? 0) - homeLive.breakEven) < 0.001);
+    assert.ok(Math.abs((homeCell?.laborHoursPerSq ?? 0) - homeLive.laborHoursPerSq) < 0.001);
+
+    const scaled = hoursProductionMatrix({ ...state, productiveHours: 4 });
+    const scaledCell = scaled.cells.find((item) => item.paidHours === 8 && item.production === 16);
+    assert.equal(scaled.cells.some((item) => item.current), false);
+    assert.equal(buildDashboard({ ...state, productiveHours: 4 }).crewSquares, 8);
+    assert.ok(Math.abs((scaledCell?.selfPerSq ?? 0) - 162) < 0.001);
+    assert.equal(state.productiveHours, null);
+  });
+
+  it("crosses weekly and daily overtime thresholds without inventing production", () => {
+    const week = laborBoard();
+    const four = hoursProductionMatrix(applySchedule(week, "4x10"));
+    const fourTen = four.cells.find((cell) => cell.paidHours === 10 && cell.production === 16);
+    const fourTwelve = four.cells.find((cell) => cell.paidHours === 12 && cell.production === 16);
+    assert.equal(fourTen?.overtimeHours, 0);
+    assert.ok(Math.abs((fourTen?.selfPerSq ?? 0) - 202.5) < 0.001);
+    assert.equal(fourTwelve?.overtimeHours, 2);
+    assert.equal(fourTwelve?.production, 16);
+    assert.equal(applySchedule(week, "4x10").crewProduction, 16);
+
+    const six = hoursProductionMatrix(applySchedule(week, "6x10"));
+    const sixTen = six.cells.find((cell) => cell.paidHours === 10 && cell.production === 16);
+    assert.ok(sixTen != null && Math.abs(sixTen.overtimeHours * 6 - 20) < 0.001);
+    assert.equal(sixTen?.production, 16);
+    assert.ok(Math.abs((sixTen?.selfPerSq ?? 0) - buildDashboard(applySchedule(week, "6x10")).selfPerSq) < 0.001);
+
+    const daily = hoursProductionMatrix({ ...applySchedule(week, "4x10"), dailyOtAfter: 8 });
+    const dailyTen = daily.cells.find((cell) => cell.paidHours === 10 && cell.production === 16);
+    assert.equal(dailyTen?.overtimeHours, 2);
+    assert.ok(Math.abs((dailyTen?.selfPerSq ?? 0) - 222.75) < 0.001);
+    assert.ok((dailyTen?.selfPerSq ?? 0) > (fourTen?.selfPerSq ?? 0));
+  });
+
+  it("follows crew size, burden, subcontract price, travel, equipment, and supervision", () => {
+    const state = laborBoard();
+    const base = hoursProductionMatrix(state).cells.find((cell) => cell.paidHours === 8 && cell.production === 16);
+    const smaller = hoursProductionMatrix(withCrewSize(state, 7)).cells.find((cell) => cell.paidHours === 8 && cell.production === 16);
+    assert.equal(withCrewSize(state, 7).crewProduction, 16);
+    assert.ok(Math.abs((smaller?.selfPerSq ?? 0) - 141.75) < 0.001, String(smaller?.selfPerSq));
+    assert.ok((smaller?.selfPerSq ?? 0) < (base?.selfPerSq ?? 0));
+
+    const heavier = {
+      ...state,
+      burdenLines: state.burdenLines.map((line) => ({ ...line, percent: line.id === "other" ? 0.5 : 0, hourly: 0 })),
+    };
+    const burdened = hoursProductionMatrix(heavier).cells.find((cell) => cell.paidHours === 8 && cell.production === 16);
+    assert.ok(Math.abs((burdened?.selfPerSq ?? 0) - 180) < 0.001, String(burdened?.selfPerSq));
+    assert.ok(Math.abs((burdened?.selfPerSq ?? 0) - buildDashboard({ ...heavier, crewProduction: 16 }).selfPerSq) < 0.001);
+
+    const quoted = hoursProductionMatrix({ ...state, subRate: 500 }).cells.find((cell) => cell.paidHours === 8 && cell.production === 16);
+    assert.ok(Math.abs((quoted?.subPerSq ?? 0) - 525) < 0.001, String(quoted?.subPerSq));
+    assert.ok(Math.abs((quoted?.selfPerSq ?? 0) - (base?.selfPerSq ?? 0)) < 0.001);
+    assert.equal(state.subcontractProduction, 20);
+
+    const loaded = {
+      ...state,
+      deployment: "traveling" as const,
+      perDiem: 50,
+      equipRental: 80,
+      selfSupervision: 500,
+    };
+    const full = hoursProductionMatrix(loaded).cells.find((cell) => cell.paidHours === 8 && cell.production === 16);
+    assert.ok(Math.abs((full?.selfPerSq ?? 0) - 223.25) < 0.001, String(full?.selfPerSq));
+    assert.ok(Math.abs((full?.selfPerSq ?? 0) - buildDashboard(loaded).selfPerSq) < 0.001);
+    assert.ok(Math.abs((full?.subPerSq ?? 0) - 475) < 0.001);
+
+    const localTravel = hoursProductionMatrix({ ...state, perDiem: 50 }).cells.find((cell) => cell.paidHours === 8 && cell.production === 16);
+    assert.ok(Math.abs((localTravel?.selfPerSq ?? 0) - 162) < 0.001);
+
+    const blocked = hoursProductionMatrix({ ...state, positions: state.positions.map((position) => ({ ...position, wage: -5 })) });
+    assert.ok(blocked.cells.every((item) => item.blocked != null && !Number.isFinite(item.selfPerSq)));
+    assert.equal(blocked.cells[0].selfPerSq === 0, false);
+  });
+
+  it("TEST A and B: project duration follows in-house production and is not rounded before use", () => {
+    const state = projectBoard();
+    const fiveHundred = modelProject(state, 500);
+    const thousand = modelProject(state, 1000);
+    assert.equal(fiveHundred.inHouse.productionDays, 25);
+    assert.equal(fiveHundred.inHouse.scheduleDays, 25);
+    assert.equal(thousand.inHouse.productionDays, 50);
+    assert.equal(thousand.inHouse.scheduleDays, 50);
+    const fractional = modelProject({ ...state, crewProduction: 30 }, 500);
+    assert.ok(Math.abs(fractional.inHouse.productionDays - 500 / 30) < 1e-9);
+    assert.equal(fractional.inHouse.scheduleDays, 17);
+    assert.ok(Math.abs(fractional.inHouse.total - 3000 * (500 / 30)) < 0.02);
+    assert.ok(Math.abs(fractional.inHouse.total - 3000 * 17) > 1);
+  });
+
+  it("TEST C D E: project totals use daily cost times fractional days and subcontract duration", () => {
+    const state = projectBoard();
+    const before = structuredClone(state);
+    const profiles = defaultRateProfiles();
+    const profileCopy = structuredClone(profiles);
+    const project = modelProject(state, 500);
+    assert.equal(project.inHouse.productionDays, 25);
+    assert.ok(Math.abs(project.inHouse.total - 75000) < 0.02, String(project.inHouse.total));
+    assert.ok(Math.abs(project.inHouse.perSq - 150) < 0.02);
+    assert.ok(Math.abs(project.inHouse.total - buildDashboard(state).selfPerSq * 500) < 0.02);
+    assert.ok(Math.abs(project.inHouse.lines.reduce((sum, line) => sum + line.total, 0) - project.inHouse.total) < 0.02);
+    assert.equal(project.subcontract.productionDays, 20);
+    const labor = project.subcontract.lines.find((line) => line.id === "labor");
+    const supervision = project.subcontract.lines.find((line) => line.id === "supervision");
+    assert.ok(Math.abs((labor?.total ?? 0) - 87500) < 0.02);
+    assert.ok(Math.abs((supervision?.total ?? 0) - 10000) < 0.02);
+    assert.ok(Math.abs(project.subcontract.total - 97500) < 0.02, String(project.subcontract.total));
+    assert.ok(Math.abs(project.subcontract.perSq - 195) < 0.02);
+    assert.ok(Math.abs(project.subcontract.lines.reduce((sum, line) => sum + line.total, 0) - project.subcontract.total) < 0.02);
+    assert.ok(Math.abs(project.retained - 10000) < 0.02);
+    assert.ok(Math.abs(project.difference - 22500) < 0.02);
+    assert.equal(project.lower, "self");
+    assert.equal(project.inHouse.paidLaborHours, 8 * 1 * 25);
+    assert.equal(project.inHouse.crewHours, 8 * 25);
+    assert.deepEqual(state, before);
+    assert.deepEqual(profiles, profileCopy);
+  });
+
+  it("TEST F and G: quantity scales variable costs, fixed costs stay once, and productions stay independent", () => {
+    const state = projectBoard();
+    const fixed = updateSubLine(state, "sub-direct", { basis: "fixed", amount: 1000, bucket: "retained", coversSquares: null });
+    const small = modelProject(fixed, 500);
+    const large = modelProject(fixed, 1000);
+    assert.equal(large.inHouse.productionDays, small.inHouse.productionDays * 2);
+    assert.equal(large.subcontract.productionDays, small.subcontract.productionDays * 2);
+    assert.ok(Math.abs(large.inHouse.total - small.inHouse.total * 2) < 0.02);
+    assert.ok(Math.abs(small.subcontract.total - 98500) < 0.02, String(small.subcontract.total));
+    assert.ok(Math.abs(large.subcontract.total - 196000) < 0.02, String(large.subcontract.total));
+    assert.equal(small.fixedOnce, 1000);
+    assert.equal(large.fixedOnce, 1000);
+    assert.equal(fixed.crewProduction, 20);
+    assert.equal(fixed.subcontractProduction, 25);
+    const slower = modelProject({ ...fixed, crewProduction: 10 }, 500);
+    assert.equal(slower.inHouse.productionDays, 50);
+    assert.ok(Math.abs(slower.inHouse.total - 150000) < 0.02);
+    assert.ok(Math.abs(slower.subcontract.total - small.subcontract.total) < 0.02);
+    assert.equal(slower.subcontractProduction, 25);
+    assert.equal(slower.inHouseProduction, 10);
+    const hours = applyProjectOverrides(state, { paidHours: 10 });
+    assert.equal(state.crewProduction, 20);
+    assert.equal(hours.crewProduction, 20);
+    assert.equal(hours.subcontractProduction, 25);
+    const longerDay = modelProject(hours, 500);
+    const straight = modelProject(state, 500);
+    assert.equal(longerDay.inHouse.productionDays, straight.inHouse.productionDays);
+    assert.ok(longerDay.inHouse.total > straight.inHouse.total);
+    assert.ok(Math.abs(longerDay.subcontract.total - straight.subcontract.total) < 0.02);
+    const blocked = modelProject(state, 0);
+    assert.match(blocked.blocked ?? "", /not replaced/);
+    assert.equal(blocked.lower, null);
+    assert.equal(state.crewProduction, 20);
+  });
 });
+
+function laborBoard() {
+  const base = defaultState();
+  return {
+    ...base,
+    positions: [{ id: "crew", role: "Installer", headcount: 8, wage: 30 }],
+    burdenLines: base.burdenLines.map((line) => ({ ...line, percent: line.id === "other" ? 0.35 : 0, hourly: 0 })),
+    otherOverhead: 0,
+    consumables: 0,
+    selfSupervision: 0,
+    subSupervision: 500,
+    subRate: 450,
+    hiddenCost: 0,
+    subMobilization: 0,
+    subEquipment: 0,
+    subOversight: 0,
+    subContingency: 0,
+    subLines: null,
+    lodging: 0,
+    perDiem: 0,
+    mileage: 0,
+    vehicles: 0,
+    mobilization: 0,
+    paidTravelHours: 0,
+    equipRental: 0,
+    equipOwnership: 0,
+    equipFuel: 0,
+    equipMaintenance: 0,
+    deployment: "local" as const,
+    crewProduction: 16,
+    subcontractProduction: 20,
+    subcontractProductionSource: "entered" as const,
+    productiveHours: null,
+    ot: "base" as const,
+    otHours: 0,
+    highOtHours: 0,
+    otMultiplier: 1.5,
+    burdenOnOt: true,
+    weeklyOtAfter: 40,
+    dailyOtAfter: null,
+    schedule: "5x8" as const,
+    hoursPerDay: 8,
+    daysPerWeek: 5,
+  };
+}
+
+function projectBoard() {
+  const base = defaultState();
+  return {
+    ...base,
+    positions: [{ id: "crew", role: "Installer", headcount: 1, wage: 375 }],
+    burdenLines: base.burdenLines.map((line) => ({ ...line, percent: 0, hourly: 0 })),
+    hoursPerDay: 8,
+    ot: "base" as const,
+    otHours: 0,
+    highOtHours: 0,
+    otherOverhead: 0,
+    consumables: 0,
+    selfSupervision: 0,
+    subSupervision: 500,
+    subRate: 175,
+    hiddenCost: 0,
+    subMobilization: 0,
+    subEquipment: 0,
+    subOversight: 0,
+    subContingency: 0,
+    subLines: null,
+    lodging: 0,
+    perDiem: 0,
+    mileage: 0,
+    vehicles: 0,
+    mobilization: 0,
+    paidTravelHours: 0,
+    equipRental: 0,
+    equipOwnership: 0,
+    equipFuel: 0,
+    equipMaintenance: 0,
+    deployment: "local" as const,
+    crewProduction: 20,
+    subcontractProduction: 25,
+    subcontractProductionSource: "entered" as const,
+    productiveHours: null,
+    burdenOnOt: true,
+    otMultiplier: 1.5,
+    weeklyOtAfter: 40,
+    dailyOtAfter: null,
+    schedule: "5x8" as const,
+    daysPerWeek: 5,
+    includeExclusions: false,
+  };
+}

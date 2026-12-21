@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { ProjectModeler } from "@/components/project-modeler";
 import {
   applyFederalWageBases,
-  applyManualUnion,
   applyBurdenProfile,
   applyRate,
   applyRateProfile,
+  applySchedule,
   applyUnionScale,
   assumptionStatus,
   blendedWage,
   buildDashboard,
-  classifyPosition,
   compareCrewSizes,
   compareScenarios,
   compareRateVersions,
@@ -22,34 +22,34 @@ import {
   duplicateRateProfile,
   editSubAmount,
   explainCostGap,
-  hoursForSchedule,
   headcountOf,
+  hoursProductionMatrix,
+  applyHoursProduction,
   legacyBurdenFields,
-  MARKETS,
-  LABOR_CLASSES,
   legacySubLines,
   normalizeLibraryRate,
   normalizeState,
   productionSensitivity,
   rateFlag,
-  rateTransparency,
   rateUnitProblem,
   referenceScenarios,
   RATE_UNITS,
+  refreshSchedulePay,
   SCHEDULES,
-  selectLaborClass,
-  selectMarket,
+  scheduleSummary,
   sensitivityNarrative,
   strategySlices,
   UNION_SCALES,
-  unionNotice,
-  unionScaleForMarket,
   updateSubLine,
+  QUICK_BURDEN,
+  wagesAreUniform,
+  withCrewSize,
   withPaidHours,
+  withUniformWage,
   withWorkerProduction,
+  withWorkweek,
   workerProduction,
   workweekDays,
-  WORK_TYPES,
   type BurdenBasis,
   type BurdenGroup,
   type BurdenLine,
@@ -57,13 +57,11 @@ import {
   type CrewTemplate,
   type DashboardResult,
   type DashboardState,
-  type Deployment,
   type LibraryRate,
   type PositionBurden,
   type RateCategory,
   type RateProfile,
   type RateStatus,
-  type RoleClass,
   type SavedScenario,
   type Strategy,
   type SubCostBasis,
@@ -117,16 +115,6 @@ function TravelLines({ split }: { split: DashboardResult["travelIncluded"] }) {
   );
 }
 
-const SUB_RATES = [
-  { value: 400, label: "$400/SQ · low quote" },
-  { value: 450, label: "$450/SQ · midpoint" },
-  { value: 500, label: "$500/SQ · high quote" },
-  { value: 350, label: "$350/SQ" },
-  { value: 550, label: "$550/SQ" },
-  { value: 600, label: "$600/SQ" },
-  { value: 650, label: "$650/SQ" },
-];
-
 function load<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
@@ -144,6 +132,47 @@ function uid(prefix: string) {
   return `${prefix}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function entered(value: number) {
+  return Number.isFinite(value) && Math.abs(value) > 0.0001;
+}
+
+/** Departures from the Quick Model defaults. Standing $1/SQ overhead and $500/day sub supervision are not listed. */
+function advancedNotes(state: DashboardState, burden: number) {
+  const notes: string[] = [];
+  if (!Number.isFinite(burden) || Math.abs(burden - QUICK_BURDEN) >= 0.001) {
+    notes.push(Number.isFinite(burden) ? `payroll burden ${(burden * 100).toFixed(1)}%` : "payroll burden incomplete");
+  }
+  const active = state.positions.filter((position) => Number.isFinite(position.headcount) && position.headcount > 0);
+  if (active.length > 1) notes.push(wagesAreUniform(state.positions) ? "multiple positions" : "mixed wages");
+  if (state.schedule !== "5x8" || state.ot !== "base") notes.push(state.schedule === "custom" ? "custom schedule" : `${state.schedule.replace("x", "×")} schedule`);
+  if (state.deployment !== "local") notes.push(`${state.deployment} deployment`);
+  const travelEntered =
+    entered(state.lodging) ||
+    entered(state.mileage) ||
+    entered(state.vehicles) ||
+    entered(state.paidTravelHours) ||
+    entered(state.mobilization) ||
+    entered(state.driverCount) ||
+    entered(state.passengerCount) ||
+    entered(state.driverHours) ||
+    entered(state.passengerHours) ||
+    (state.deployment !== "local" && entered(state.perDiem));
+  if (travelEntered) notes.push(state.deployment === "local" ? "travel costs entered (not added while local)" : "travel pay or expenses");
+  if (entered(state.equipRental) || entered(state.equipOwnership) || entered(state.equipFuel) || entered(state.equipMaintenance) || entered(state.consumables)) {
+    notes.push("equipment or consumables");
+  }
+  if (!Number.isFinite(state.otherOverhead) || Math.abs(state.otherOverhead - 1) > 0.001) notes.push("overhead changed");
+  if (entered(state.selfSupervision)) notes.push("company supervision");
+  if (state.includeExclusions) notes.push("excluded subcontract costs");
+  if (entered(state.subMobilization) || entered(state.subEquipment) || entered(state.subOversight) || entered(state.subContingency)) notes.push("extra subcontract costs");
+  if (state.productiveHours != null) notes.push("productive hours");
+  if (state.subcontractProductionSource === "entered" && state.subcontractProduction != null && Math.abs(state.subcontractProduction - 16) > 0.001) {
+    notes.push("subcontract production");
+  }
+  if (state.holdCrewCost === false) notes.push("hours change the crew-day cost");
+  return notes;
+}
+
 export function Dashboard() {
   const [state, setState] = useState<DashboardState>(defaultState);
   const [scenarios, setScenarios] = useState<SavedScenario[]>([]);
@@ -153,14 +182,16 @@ export function Dashboard() {
   const [crews, setCrews] = useState<CrewTemplate[]>(defaultCrews);
   const [help, setHelp] = useState(false);
   const [compare, setCompare] = useState(false);
+  const [project, setProject] = useState(false);
+  const [projectMounted, setProjectMounted] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
   const [slots, setSlots] = useState(["ref-local", "ref-travel", "ref-sub"]);
   const [slotStrategy, setSlotStrategy] = useState<Array<Strategy | null>>([null, null, null]);
   const [saving, setSaving] = useState(false);
   const [scenarioName, setScenarioName] = useState("");
   const [editingCrew, setEditingCrew] = useState(false);
-  const [subCustom, setSubCustom] = useState(false);
   const [night, setNight] = useState(false);
-  const [assumptionsOpen, setAssumptionsOpen] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
     setScenarios(load("workforce-iq-scenarios", []));
@@ -174,11 +205,19 @@ export function Dashboard() {
     const ids = new Set(savedProfiles.map((profile) => profile.id));
     setProfiles([...savedProfiles, ...seeded.filter((profile) => !ids.has(profile.id))]);
     setCrews([...defaultCrews(), ...load<CrewTemplate[]>("workforce-iq-crews", [])]);
+    const savedDashboard = load<Partial<DashboardState> | null>("workforce-iq-dashboard", null);
+    if (savedDashboard) setState(normalizeState(savedDashboard));
     const theme = localStorage.getItem("workforce-theme");
     const dark = theme === "night" || (!theme && window.matchMedia("(prefers-color-scheme: dark)").matches);
     setNight(dark);
     document.documentElement.dataset.theme = dark ? "night" : "day";
+    setHydrated(true);
   }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    save("workforce-iq-dashboard", state);
+  }, [hydrated, state]);
 
   const result = useMemo(() => buildDashboard(state), [state]);
   const references = useMemo(() => referenceScenarios(), []);
@@ -195,8 +234,31 @@ export function Dashboard() {
   const tag = (partial: Partial<DashboardState>) => setState((current) => ({ ...current, ...partial }));
 
   const reset = () => {
-    setSubCustom(false);
     setState(defaultState());
+  };
+
+  const showAdvanced = () => {
+    setEditingCrew(false);
+    setCompare(false);
+    setProject(false);
+    setAdvanced(true);
+    window.scrollTo(0, 0);
+  };
+
+  const showQuick = () => {
+    setAdvanced(false);
+    setCompare(false);
+    setProject(false);
+    window.scrollTo(0, 0);
+  };
+
+  const showProject = () => {
+    setProjectMounted(true);
+    setEditingCrew(false);
+    setCompare(false);
+    setAdvanced(false);
+    setProject(true);
+    window.scrollTo(0, 0);
   };
 
   const persistScenarios = (next: SavedScenario[]) => {
@@ -246,8 +308,19 @@ export function Dashboard() {
             <button type="button" onClick={() => { setScenarioName(`Scenario ${scenarios.length + 1}`); setSaving(true); }} className="min-h-11 rounded-lg border border-line bg-surface px-3 text-sm font-medium">
               Save Scenario
             </button>
-            <button type="button" onClick={() => setCompare(true)} className="min-h-11 rounded-lg bg-ink px-3 text-sm font-semibold text-surface">
+            <button
+              type="button"
+              aria-pressed={advanced}
+              onClick={() => (advanced ? showQuick() : showAdvanced())}
+              className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${advanced ? "bg-ink text-surface" : "border border-line bg-surface"}`}
+            >
+              Advanced Modeling
+            </button>
+            <button type="button" onClick={() => { setAdvanced(false); setProject(false); setCompare(true); window.scrollTo(0, 0); }} className="min-h-11 rounded-lg bg-ink px-3 text-sm font-semibold text-surface">
               Compare Scenarios
+            </button>
+            <button type="button" aria-pressed={project} onClick={showProject} className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${project ? "bg-good text-accent-ink" : "border border-line bg-surface"}`}>
+              Project Cost
             </button>
             <button type="button" onClick={reset} className="min-h-11 rounded-lg border border-line bg-surface px-3 text-sm font-medium">
               Reset
@@ -272,10 +345,11 @@ export function Dashboard() {
           <div className="mx-auto max-w-[1240px] px-4 pb-4 sm:px-6">
             <ol className="list-decimal space-y-1 rounded-xl border border-line bg-bg p-4 pl-8 text-sm">
               <li>The cards answer which option costs less, by how much per square, and what production flips it.</li>
-              <li>The six controls on the right update every number immediately.</li>
-              <li>Market, labor class, and work type tag the scenario. They do not invent a labor rate.</li>
-              <li>Open Advanced cost settings for burden, overtime, travel, equipment, and exclusions.</li>
+              <li>Five inputs set the comparison: crew size, blended wage, paid hours, production, and the subcontract rate.</li>
+              <li>The blended wage is one straight-time rate for every worker. Edit Crew to keep different wages.</li>
+              <li>New scenarios use a 40% payroll burden. Advanced Modeling replaces that burden and holds the rest of the cost detail. Hours and crew size do not change production.</li>
               <li>Save keeps a snapshot. Compare reads snapshots and does not change the one you are editing.</li>
+              <li>Project Cost prices a roof quantity from this scenario. It does not change saved rate profiles.</li>
               <li>The rate library changes the open scenario only when you choose Apply. Saved scenarios keep the numbers they were stored with.</li>
             </ol>
           </div>
@@ -290,75 +364,37 @@ export function Dashboard() {
           onSlot={(index, id) => setSlots((current) => current.map((slot, slotIndex) => (slotIndex === index ? id : slot)))}
           onStrategy={(index, strategy) => setSlotStrategy((current) => current.map((item, slotIndex) => (slotIndex === index ? strategy : item)))}
           onEdit={(scenario) => {
-            setSubCustom(false);
             setState(normalizeState(structuredClone(scenario.state)));
             setCompare(false);
+            setAdvanced(false);
           }}
           onClone={(scenario) => storeScenario(`${scenario.name} copy`, scenario.state, scenario.strategy)}
           onSave={(scenario, index) => {
             const saved = storeScenario(scenario.name, scenario.state, scenario.strategy);
             setSlots((current) => current.map((slot, slotIndex) => (slotIndex === index ? saved.id : slot)));
           }}
-          onClose={() => setCompare(false)}
+          onClose={showQuick}
         />
       ) : null}
 
-      <div className={`border-b border-line bg-bg ${compare ? "hidden" : ""}`}>
-        <div className="mx-auto grid max-w-[1240px] gap-3 px-4 py-3 sm:grid-cols-2 sm:px-6 xl:grid-cols-4">
-          <Filter
-            label="Market"
-            value={state.market}
-            options={MARKETS}
-            onChange={(market) => setState((current) => selectMarket(current, market))}
-          />
-          <Filter
-            label="Labor classification"
-            value={state.laborClass}
-            options={LABOR_CLASSES}
-            onChange={(laborClass) => setState((current) => selectLaborClass(current, laborClass))}
-          />
-          <Filter label="Work type" value={state.workType} options={WORK_TYPES} onChange={(workType) => tag({ workType })} />
-          <Filter
-            label="Schedule"
-            value={state.schedule}
-            options={SCHEDULES.map((item) => item.id)}
-            labels={SCHEDULES.map((item) => item.label)}
-            onChange={(schedule) => {
-              const next = schedule as DashboardState["schedule"];
-              const hours = hoursForSchedule(next);
-              tag({ schedule: next, hoursPerDay: hours ?? state.hoursPerDay });
-            }}
-          />
-        </div>
-        <div className="mx-auto flex max-w-[1240px] justify-end px-4 sm:px-6">
-          <button
-            type="button"
-            aria-expanded={assumptionsOpen}
-            title={assumptionStatus(state).detail}
-            onClick={() => setAssumptionsOpen((open) => !open)}
-            className="min-h-11 text-xs font-semibold text-muted"
-          >
-            {assumptionStatus(state).label}
-          </button>
-        </div>
-        {assumptionsOpen ? <p className="mx-auto max-w-[1240px] px-4 pb-2 text-xs text-muted sm:px-6">{assumptionStatus(state).detail} No project selected.</p> : null}
-        <ProductionBar state={state} onChange={(crewProduction) => touch({ crewProduction })} />
-        <RateNotice state={state} onApply={(next) => setState(next)} />
-      </div>
-
-      <div className={`mx-auto grid max-w-[1240px] gap-4 px-4 py-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6 lg:grid-cols-[minmax(0,7fr)_minmax(18rem,3fr)] ${compare ? "hidden" : ""}`}>
+      <div className={`mx-auto grid max-w-[1240px] gap-4 px-4 py-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6 lg:grid-cols-[minmax(0,7fr)_minmax(18rem,3fr)] ${compare || advanced || project ? "hidden" : ""}`}>
         <section className="min-w-0 space-y-4">
           {result.blocked ? <p className="text-sm font-medium text-bad">{result.blocked}</p> : null}
           <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-            <Kpi label="In-House Workforce" value={rateText(result.selfPerSq)} />
-            <Kpi label="Subcontract" value={rateText(result.subPerSq)} />
+            <Kpi label="In-House Cost/SQ" value={rateText(result.selfPerSq)} />
+            <Kpi label="Subcontract Cost/SQ" value={rateText(result.subPerSq)} />
             <Kpi
-              label={result.blocked ? "Advantage" : result.cheaper === "sub" ? "Subcontract advantage" : "In-house advantage"}
+              label="Cost Advantage/SQ"
               value={result.blocked || !Number.isFinite(result.advantage) ? "—" : result.cheaper === "tie" ? rateText(0) : rateText(Math.abs(result.advantage))}
               tone={result.blocked || result.cheaper === "tie" ? "ink" : "good"}
             />
-            <Kpi label="Break-Even" value={sqText(result.breakEven)} />
+            <Kpi label="Break-Even SQ/Day" value={sqText(result.breakEven)} />
           </div>
+          <dl className="grid gap-3 sm:grid-cols-3">
+            <Metric label="Labor-hours per SQ" value={Number.isFinite(result.laborHoursPerSq) ? result.laborHoursPerSq.toFixed(2) : "—"} />
+            <Metric label="Daily crew cost" value={money(result.selfDay)} />
+            <Metric label="Blended burdened rate" value={Number.isFinite(result.burdenedRate) ? `${money(result.burdenedRate)}/hr` : "—"} />
+          </dl>
 
           <article className="rounded-xl border border-line bg-surface p-4 shadow-sm sm:p-5">
             <h2 className="text-lg font-bold">Cost per Installed Square</h2>
@@ -366,29 +402,11 @@ export function Dashboard() {
             <p className="mt-4 text-sm font-medium">{result.decision}</p>
           </article>
 
-          <TrueSubcontract state={state} result={result} onChange={touch} />
-          <RateLibrary
-            library={library}
-            profiles={rateProfiles}
-            state={state}
-            onApply={(rate) => {
-              const problem = rateUnitProblem(rate);
-              if (problem) return;
-              const scale = UNION_SCALES.find((item) => rate.id === `union-${item.id}` && rate.version === 1 && rate.value === item.wage);
-              setState(scale ? { ...applyUnionScale(state, scale.id), rateProfileEdited: Boolean(state.rateProfileId) } : applyRate(state, rate));
-            }}
-            onLibrary={persistLibrary}
-            onProfiles={persistRateProfiles}
-            onApplyProfile={(profile) => {
-              const applied = applyRateProfile(state, profile, library);
-              setState(applied.state);
-              return applied.refused;
-            }}
-          />
+          <AssumptionNote state={state} burden={result.burden} />
 
           <article className="rounded-xl border border-line bg-surface p-4 shadow-sm sm:p-5">
             <h2 className="text-lg font-bold">Production vs. Break-Even</h2>
-            <p className="mt-1 text-sm text-muted">Crew squares for the day, not squares per worker. Modeled {sqText(result.crewSquares)}{Math.abs(result.crewSquares - result.straightCrewSquares) > 0.05 ? ` after overtime, from ${sqText(result.straightCrewSquares)} straight time` : ""}.</p>
+            <p className="mt-1 text-sm text-muted">Crew squares for the day, not squares per worker. Modeled {sqText(result.crewSquares)}. {result.productionNote}</p>
             <BreakEvenTrack modeled={result.crewSquares} breakEven={result.breakEven} above={result.aboveBreakEven} />
             <p className={`mt-3 text-sm font-medium ${result.aboveBreakEven ? "text-good" : "text-bad"}`}>
               {result.subProductionNote
@@ -401,406 +419,75 @@ export function Dashboard() {
             </p>
           </article>
 
-          <SensitivityPanel state={state} result={result} onChange={touch} />
-          <CrewOptimizer state={state} presets={crews} onApply={touch} onMin={(minForemen) => touch({ minForemen, minForemenConfirmed: true })} />
+          <HoursProductionPanel
+            state={state}
+            result={result}
+            onApply={(paidHours, production) => {
+              setState((current) => {
+                const next = applyHoursProduction(current, paidHours, production);
+                return {
+                  ...next,
+                  rateStatus: "custom",
+                  rateProfileEdited: current.rateProfileId ? true : current.rateProfileEdited,
+                };
+              });
+            }}
+          />
 
-          <details className="rounded-xl border border-line bg-surface shadow-sm">
-            <summary className="cursor-pointer px-4 py-3 text-base font-bold sm:px-5">Cost Breakdown</summary>
-            <div className="fold">
-              <div className="px-4 pb-4 sm:px-5">
-                <p className="text-sm text-muted">In-house totals are one crew-day. Subcontract day totals use subcontract production. {result.exclusionsApplied ? "Excluded costs are in the combined modeled cost." : "Excluded costs stay visible and are labeled Not Applied. Their contribution is $0 until Include excluded costs is on. Entered amounts are kept."}</p>
-                <div className="mt-3 overflow-x-auto">
-                  <table className="w-full min-w-[28rem] text-left text-sm">
-                    <thead className="text-xs tracking-wide text-muted uppercase">
-                      <tr>
-                        <th className="py-2 font-medium">Component</th>
-                        <th className="py-2 font-medium">In-house workforce</th>
-                        <th className="py-2 font-medium">Subcontract</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {result.parts.map((part) => (
-                        <tr key={part.label} className="border-t border-line">
-                          <th className="py-2 pr-3 font-medium">{part.label}</th>
-                          <td className="py-2 tabular-nums">{cell(part.self)}</td>
-                          <td className="py-2 tabular-nums">{cell(part.sub)}</td>
-                        </tr>
-                      ))}
-                      <tr className="border-t border-line font-semibold">
-                        <th className="py-2">Total</th>
-                        <td className="py-2 tabular-nums">{rateText(result.selfPerSq)} · {money(result.selfDay)}/day</td>
-                        <td className="py-2 tabular-nums">{rateText(result.subPerSq)}{Number.isFinite(result.subDay) ? ` · ${money(result.subDay)} combined modeled / day` : ""}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-                <dl className="mt-3 space-y-1 text-sm">
-                  <div className="flex justify-between gap-3"><dt>Subcontract contract value / day</dt><dd className="tabular-nums">{money(result.subContractDay)}</dd></div>
-                  <div className="flex justify-between gap-3"><dt>Retained contractor costs / day</dt><dd className="tabular-nums">{money(result.subRetainedDay)}</dd></div>
-                  <div className="flex justify-between gap-3"><dt>Excluded costs / day</dt><dd className="tabular-nums">{result.exclusionsApplied ? money(result.subExcludedDay) : "$0.00 · Not Applied"}</dd></div>
-                  <div className="flex justify-between gap-3 font-semibold"><dt>Combined modeled cost / day</dt><dd className="tabular-nums">{money(result.subDay)}</dd></div>
-                </dl>
-                <p className="mt-2 text-xs text-muted">The contract value is the subcontract price. Retained costs are paid by the contractor, not to the subcontractor. Combined modeled cost equals the adjusted subcontract rate times subcontract production.</p>
-                {result.subCostLines.some((line) => line.note?.includes("Fixed amount was not spread")) ? <p className="mt-2 text-xs text-bad">A fixed subcontract cost has no quantity, so it was not added to the day total.</p> : null}
-              </div>
-            </div>
-          </details>
         </section>
 
         <aside className="h-fit rounded-xl border border-line bg-surface p-4 shadow-sm lg:sticky lg:top-24">
-          <h2 className="text-lg font-bold">Scenario Controls</h2>
+          <h2 className="text-lg font-bold">Quick model</h2>
           <div className="mt-4 space-y-4">
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <label htmlFor="crew" className="text-sm font-medium">Crew preset</label>
-                <button type="button" onClick={() => setEditingCrew(true)} className="min-h-11 px-2 text-sm font-semibold text-good">Edit</button>
-              </div>
-              <select
-                id="crew"
-                className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm"
-                value={crews.find((crew) => crew.name === crewLabel)?.id ?? "custom"}
-                onChange={(event) => {
-                  const crew = crews.find((item) => item.id === event.target.value);
-                  if (crew) touch({ positions: crew.positions.map((position) => ({ ...position })) });
-                }}
-              >
-                {crews.map((crew) => (
-                  <option key={crew.id} value={crew.id}>{crew.name}</option>
-                ))}
-                <option value="custom" disabled>Custom crew</option>
-              </select>
-              <p className="mt-1 text-xs text-muted">{result.headcount} people · blended wage {money(result.blendedWage)}/hr</p>
-            </div>
-
-            <label className="block text-sm font-medium">
-              Union wage scale
-              <select
-                className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal"
-                value={selectedUnion(state)}
-                onChange={(event) => setState(applyUnionScale(state, event.target.value))}
-              >
-                <option value="baseline">Open shop baseline · $37.75</option>
-                {UNION_SCALES.map((scale) => (
-                  <option key={scale.id} value={scale.id}>
-                    {scale.market} · {scale.local} · {money(scale.wage)}
-                    {scale.fringe === null ? " base" : ` · ${money(scale.wage + scale.fringe)} package`}
-                  </option>
-                ))}
-                <option value="custom" disabled>Custom wages</option>
-              </select>
-              <span className="mt-1 block text-xs font-normal text-muted">
-                {unionNotice(state) ??
-                  (selectedUnion(state) === "custom"
-                    ? "These wages are not one of the published roofers-union scales."
-                    : selectedUnion(state) === "baseline"
-                      ? "Phoenix and Atlanta have no published roofers-union scale, so they stay on this baseline until you enter one."
-                      : UNION_SCALES.find((scale) => scale.id === selectedUnion(state))?.source)}
-              </span>
-              {unionNotice(state) ? (
-                <div className="mt-3 space-y-2 rounded-lg border border-line bg-bg p-3">
-                  <p className="text-sm font-semibold">Verified union rate unavailable.</p>
-                  <p className="text-xs text-muted">Open-shop wages are not used as a union rate. Enter a wage and benefit only when you have a source.</p>
-                  <NumberField label="Wage" suffix="$/hr" value={state.manualUnion.wage ?? 0} min={0} step={0.01} onChange={(wage) => tag({ manualUnion: { ...state.manualUnion, wage } })} />
-                  <NumberField label="Benefit" suffix="$/hr" value={state.manualUnion.benefit ?? 0} min={0} step={0.01} onChange={(benefit) => tag({ manualUnion: { ...state.manualUnion, benefit } })} />
-                  <label className="block text-sm font-medium">
-                    Source
-                    <input value={state.manualUnion.source} onChange={(event) => tag({ manualUnion: { ...state.manualUnion, source: event.target.value } })} className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal" />
-                  </label>
-                  <label className="block text-sm font-medium">
-                    Effective date
-                    <input type="date" value={state.manualUnion.effectiveDate} onChange={(event) => tag({ manualUnion: { ...state.manualUnion, effectiveDate: event.target.value } })} className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal" />
-                  </label>
-                  <label className="block text-sm font-medium">
-                    Labor classification
-                    <input value={state.manualUnion.laborClass} onChange={(event) => tag({ manualUnion: { ...state.manualUnion, laborClass: event.target.value } })} className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal" />
-                  </label>
-                  <label className="block text-sm font-medium">
-                    Jurisdiction
-                    <input value={state.manualUnion.jurisdiction} onChange={(event) => tag({ manualUnion: { ...state.manualUnion, jurisdiction: event.target.value } })} className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal" />
-                  </label>
-                  <button type="button" className="min-h-11 rounded-lg border border-line px-3" onClick={() => setState(applyManualUnion(state))}>
-                    Use entered union rate
-                  </button>
-                </div>
-              ) : null}
-            </label>
-
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-sm font-medium" title="Weighted crew wage times one plus payroll burden, then the regional factor.">Burdened rate</p>
-                <span className="rounded-full bg-bg px-2 py-1 text-[11px] font-medium text-muted">{result.statusLabel}</span>
-              </div>
-              <div className="mt-1 flex min-h-11 items-center justify-between rounded-lg border border-line bg-bg px-3 text-sm">
-                <span className="font-medium tabular-nums">{money(result.burdenedRate)} / worker-hour</span>
-                <span className="text-xs text-muted">Calculated</span>
-              </div>
-            </div>
-
-            <label className="block text-sm font-medium">
-              Subcontract pricing
-              <select
-                className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal"
-                value={subCustom || lineBasis(state) !== "sq" || !SUB_RATES.some((item) => item.value === lineAmount(state, "sub-labor", state.subRate)) ? "custom" : String(lineAmount(state, "sub-labor", state.subRate))}
-                onChange={(event) => {
-                  if (event.target.value === "custom") {
-                    setSubCustom(true);
-                    return;
-                  }
-                  setSubCustom(false);
-                  touch(updateSubLine(state, "sub-labor", { amount: Number(event.target.value), basis: "sq" }));
-                }}
-              >
-                {SUB_RATES.map((item) => (
-                  <option key={item.value} value={item.value}>
-                    {item.label}
-                  </option>
-                ))}
-                <option value="custom">Custom amount</option>
-              </select>
-            </label>
-            <NumberField label="Amount" value={lineAmount(state, "sub-labor", state.subRate)} suffix={lineSuffix(state, "sub-labor", "sq")} min={0} step={1} onChange={(subRate) => touch(editSubAmount(state, "sub-labor", "sq", "subRate", subRate))} />
-
-            <fieldset>
-              <legend className="text-sm font-medium">Deployment</legend>
-              <div className="mt-1 grid grid-cols-3 gap-1 rounded-lg bg-bg p-1">
-                {(["local", "traveling", "hybrid"] as const).map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-pressed={state.deployment === id}
-                    onClick={() => tag({ deployment: id })}
-                    className={`min-h-11 rounded-md text-sm font-semibold capitalize ${state.deployment === id ? "bg-good text-accent-ink" : "text-ink"}`}
-                  >
-                    {id}
-                  </button>
-                ))}
-              </div>
-              <p className="mt-1 text-xs text-muted">{state.deployment === "local" ? "Calculated travel wages stay out of the total." : state.deployment === "hybrid" ? `${Math.round(Math.min(1, Math.max(0, state.hybridShare)) * 100)}% of lodging, per diem, mileage, vehicles, paid travel, and mobilization is included.` : "Lodging, per diem, mileage, vehicles, paid travel, and mobilization are included."}</p>
-            </fieldset>
-
-            <NumberField
-              label="Sub supervision"
-              hint="Not charged to the crew"
-              value={lineAmount(state, "sub-supervision", state.subSupervision)}
-              suffix={lineSuffix(state, "sub-supervision", "day")}
-              min={0}
-              step={25}
-              onChange={(subSupervision) => touch(editSubAmount(state, "sub-supervision", "day", "subSupervision", subSupervision))}
-            />
+            <QuickCrew state={state} onSize={(headcount) => setState((current) => withCrewSize(current, headcount))} onEdit={() => setEditingCrew(true)} />
+            <QuickWage state={state} burdenedRate={result.burdenedRate} burden={result.burden} onWage={(wage) => setState((current) => withUniformWage(current, wage))} onEdit={() => setEditingCrew(true)} />
+            <QuickHours state={state} paidHours={result.paidHours} onHours={(paid) => setState((current) => withPaidHours(current, paid))} />
+            <QuickProduction state={state} onChange={(crewProduction) => setState((current) => ({ ...current, crewProduction, productionBasis: "held" }))} />
+            <NumberField label="Subcontract rate" value={lineAmount(state, "sub-labor", state.subRate)} suffix={lineSuffix(state, "sub-labor", "sq")} min={0} step={1} onChange={(subRate) => touch(editSubAmount(state, "sub-labor", "sq", "subRate", subRate))} />
           </div>
 
-          <details className="mt-5 border-t border-line pt-3">
-            <summary className="cursor-pointer text-sm font-semibold">Advanced cost settings</summary>
-            <div className="fold">
-              <div className="space-y-5 pt-4 text-sm">
-                <Group title="Labor">
-                  <NumberField label="Hours per day" value={state.hoursPerDay} min={1} step={0.5} onChange={(hoursPerDay) => tag({ hoursPerDay, schedule: "custom" })} />
-                  <BurdenEditor
-                    state={state}
-                    profiles={profiles}
-                    rates={result.positionRates}
-                    warnings={result.burdenWarnings}
-                    onLines={(burdenLines) => touch({ burdenLines, ...legacyBurdenFields(burdenLines) })}
-                    onTax={(patch) => touch(patch)}
-                    onApplyProfile={(profile) => setState(applyBurdenProfile(state, profile))}
-                    onSaveProfile={(profile) => {
-                      const next = [profile, ...profiles.filter((item) => item.id !== profile.id)];
-                      setProfiles(next);
-                      save("workforce-iq-burden-profiles", next);
-                    }}
-                  />
-                  <p className="text-xs text-muted">Blended wage {money(result.blendedWage)} · burden {money(result.burdenDollars)} ({(result.burden * 100).toFixed(2)}%) · burdened {money(result.burdenedRate)}/hr. The blend is weighted by headcount.</p>
-                  <RegionalFactor value={state.regional} warning={result.blocked} onChange={(regional) => tag({ regional })} />
-                  <label className="block text-sm font-medium">
-                    Overtime
-                    <select className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal" value={state.ot} onChange={(event) => tag({ ot: event.target.value as DashboardState["ot"] })}>
-                      <option value="base">Straight time</option>
-                      <option value="current">Current overtime</option>
-                      <option value="high">Long day</option>
-                    </select>
-                  </label>
-                  <NumberField label="Overtime hours" value={state.otHours} min={0} step={0.5} onChange={(otHours) => tag({ otHours })} />
-                  <NumberField label="Long-day overtime hours" value={state.highOtHours} min={0} step={0.5} onChange={(highOtHours) => tag({ highOtHours })} />
-                  <NumberField label="OT multiplier" value={state.otMultiplier} min={1} step={0.25} onChange={(otMultiplier) => tag({ otMultiplier })} />
-                  <button type="button" aria-pressed={state.burdenOnOt} onClick={() => tag({ burdenOnOt: !state.burdenOnOt })} className="min-h-11 rounded-lg border border-line px-3 text-left">
-                    Burden on overtime: {state.burdenOnOt ? "On" : "Off"}
-                  </button>
-                </Group>
-                <Group title="Travel">
-                  <p className="text-xs text-muted">Used by Traveling, and by Hybrid at the share below. Local leaves these at zero in the total. Per diem starts at $50 as an estimating assumption.</p>
-                  <NumberField label="Hybrid share" value={state.hybridShare} min={0} max={1} step={0.05} onChange={(hybridShare) => tag({ hybridShare })} />
-                  <NumberField label="Lodging" suffix="$/worker-day" value={state.lodging} min={0} step={5} onChange={(lodging) => touch({ lodging })} />
-                  <NumberField label="Per diem" suffix="$/worker-day" value={state.perDiem} min={0} step={5} onChange={(perDiem) => touch({ perDiem })} />
-                  <NumberField label="Mileage" suffix="$/crew-day" value={state.mileage} min={0} step={5} onChange={(mileage) => touch({ mileage })} />
-                  <NumberField label="Vehicles" suffix="$/crew-day" value={state.vehicles} min={0} step={5} onChange={(vehicles) => touch({ vehicles })} />
-                  <label className="block text-sm font-medium">
-                    Paid travel
-                    <select className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal" value={state.travelPay} onChange={(event) => tag({ travelPay: event.target.value as TravelPay })}>
-                      <option value="regular">Regular-rate paid travel</option>
-                      <option value="overtime">Count travel hours as overtime</option>
-                      <option value="none">Noncompensable travel</option>
-                    </select>
-                  </label>
-                  <p className="text-xs text-muted">Lodging, per diem, mileage, vehicles, and mobilization stay separate from wages. Travel hours are not also added to the production day.</p>
-                  <NumberField label="Paid travel time" suffix="hr/worker" value={state.paidTravelHours} min={0} step={0.5} onChange={(paidTravelHours) => touch({ paidTravelHours })} />
-                  <NumberField label="Mobilization" suffix="$/crew-day" value={state.mobilization} min={0} step={25} onChange={(mobilization) => touch({ mobilization })} />
-                </Group>
-                <Group title="Travel compensation">
-                  <p className="text-xs text-muted">Drivers default to 100% of the regular wage, with no extra premium unless the workweek requires overtime. Passengers default to 50%. A rate is never raised or lowered to meet a rule.</p>
-                  <label className="block text-sm font-medium">
-                    Travel classification
-                    <select className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal" value={state.travelClass} onChange={(event) => tag({ travelClass: event.target.value as TravelClass })}>
-                      <option value="commute">Ordinary commuting</option>
-                      <option value="between">Travel between jobsites</option>
-                      <option value="special">Special one-day assignment</option>
-                      <option value="overnight">Overnight travel</option>
-                      <option value="other">Other compensable business travel</option>
-                    </select>
-                  </label>
-                  <label className="block text-sm font-medium">
-                    Jurisdiction
-                    <input value={state.travelJurisdiction} onChange={(event) => tag({ travelJurisdiction: event.target.value })} className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal" />
-                  </label>
-                  <NumberField label="Days in the workweek" value={state.daysPerWeek ?? workweekDays(state)} min={1} step={1} onChange={(daysPerWeek) => tag({ daysPerWeek })} />
-                  <NumberField label="Weekly overtime after" hint="FLSA uses 40. Not a state rule." suffix="hr" value={state.weeklyOtAfter} min={0} step={1} onChange={(weeklyOtAfter) => tag({ weeklyOtAfter })} />
-                  <label className="block text-sm font-medium">
-                    Daily overtime after
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={state.dailyOtAfter == null ? "" : String(state.dailyOtAfter)}
-                      onChange={(event) => {
-                        const text = event.target.value.trim();
-                        tag({ dailyOtAfter: text === "" ? null : Number(text) });
-                      }}
-                      className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal"
-                    />
-                  </label>
-                  <p className="text-xs text-muted">Leave daily overtime blank to apply no daily rule. Federal minimum wage is $7.25 under the FLSA and has not changed since 2009. It is not used unless you enter a minimum wage.</p>
-                  <label className="block text-sm font-medium">
-                    Minimum wage
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={state.minimumWage == null ? "" : String(state.minimumWage)}
-                      onChange={(event) => {
-                        const text = event.target.value.trim();
-                        tag({ minimumWage: text === "" ? null : Number(text) });
-                      }}
-                      className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal"
-                    />
-                  </label>
-                  <NumberField label="Normal commute to exclude" hint="Special one-day assignment" suffix="hr" value={state.normalCommuteHours} min={0} step={0.25} onChange={(normalCommuteHours) => tag({ normalCommuteHours })} />
-                  <button type="button" aria-pressed={state.passengerOutsideNormalHours} onClick={() => tag({ passengerOutsideNormalHours: !state.passengerOutsideNormalHours })} className="min-h-11 rounded-lg border border-line px-3 text-left">
-                    Overnight passengers outside normal hours: {state.passengerOutsideNormalHours ? "Not paid" : "Paid"}
-                  </button>
-                  <p className="pt-2 text-sm font-medium">Driver</p>
-                  <NumberField label="Number of drivers" value={state.driverCount} min={0} step={1} onChange={(driverCount) => tag({ driverCount })} />
-                  <NumberField label="Driver travel hours" hint="Per driver, not production" suffix="hr" value={state.driverHours} min={0} step={0.25} onChange={(driverHours) => tag({ driverHours })} />
-                  <NumberField label="Driver pay" suffix="%" value={state.driverPayPercent * 100} min={0} step={1} onChange={(value) => tag({ driverPayPercent: value / 100 })} />
-                  <p className="pt-2 text-sm font-medium">Passengers</p>
-                  <NumberField label="Number of passengers" value={state.passengerCount} min={0} step={1} onChange={(passengerCount) => tag({ passengerCount })} />
-                  <NumberField label="Passenger travel hours" hint="Per passenger, not production" suffix="hr" value={state.passengerHours} min={0} step={0.25} onChange={(passengerHours) => tag({ passengerHours })} />
-                  <NumberField label="Passenger pay" suffix="%" value={state.passengerPayPercent * 100} min={0} step={1} onChange={(value) => tag({ passengerPayPercent: value / 100 })} />
-                  <div className="rounded-lg border border-line bg-bg p-3 text-sm">
-                    <p className="font-medium">Travel compensation breakdown</p>
-                    <p className="mt-1 text-xs text-muted">{result.travelIncluded.total > 0 ? "Included in the in-house total." : "Included in the in-house total: none."}</p>
-                    <TravelLines split={result.travelIncluded} />
-                    {result.travelExcluded.total > 0 ? (
-                      <>
-                        <p className="mt-3 text-xs font-medium text-bad">{state.deployment === "local" ? "Excluded from the total. Local deployment does not add these wages or expenses." : "Excluded from the total. Outside this deployment's share."}</p>
-                        <TravelLines split={result.travelExcluded} />
-                      </>
-                    ) : null}
-                    <p className="mt-2 text-xs text-muted">{result.travel.driverHours.toLocaleString("en-US", { maximumFractionDigits: 2 })} driver hours and {result.travel.passengerHours.toLocaleString("en-US", { maximumFractionDigits: 2 })} passenger hours are compensable. They are not included in production squares. Overtime premiums stay in the lines above.</p>
-                  </div>
-                  {result.travel.warnings.map((warning) => (
-                    <p key={warning} className="rounded-lg border border-line bg-surface px-3 py-2 text-xs">{warning}</p>
-                  ))}
-                </Group>
-                <Group title="Equipment">
-                  <NumberField label="Rental" suffix="$/crew-day" value={state.equipRental} min={0} step={10} onChange={(equipRental) => touch({ equipRental })} />
-                  <NumberField label="Ownership" suffix="$/crew-day" value={state.equipOwnership} min={0} step={10} onChange={(equipOwnership) => touch({ equipOwnership })} />
-                  <NumberField label="Fuel" suffix="$/crew-day" value={state.equipFuel} min={0} step={5} onChange={(equipFuel) => touch({ equipFuel })} />
-                  <NumberField label="Maintenance" suffix="$/crew-day" value={state.equipMaintenance} min={0} step={5} onChange={(equipMaintenance) => touch({ equipMaintenance })} />
-                  <NumberField label="Consumables" suffix="$/SQ" value={state.consumables} min={0} step={0.25} onChange={(consumables) => touch({ consumables })} />
-                  <NumberField label="Other overhead" suffix="$/SQ" value={state.otherOverhead} step={0.25} onChange={(otherOverhead) => touch({ otherOverhead })} />
-                </Group>
-                <Group title="Supervision">
-                  <NumberField label="Company supervision" suffix="$/day" value={state.selfSupervision} min={0} step={25} onChange={(selfSupervision) => touch({ selfSupervision })} />
-                  <p className="text-xs text-muted">This is separate from subcontract supervision. It is not added on top of the sub figure.</p>
-                </Group>
-                <Group title="Subcontractor">
-                  <button type="button" aria-pressed={state.includeExclusions} onClick={() => tag({ includeExclusions: !state.includeExclusions })} className="min-h-11 rounded-lg border border-line px-3 text-left">
-                    Include excluded costs in the comparison: {state.includeExclusions ? "On" : "Off"}
-                  </button>
-                  <p className="text-xs text-muted">The suffix is the unit on the subcontract line. Changing the amount here updates that same line.</p>
-                  <NumberField label="Excluded costs" suffix={lineSuffix(state, "sub-scope", "sq")} value={lineAmount(state, "sub-scope", state.hiddenCost)} min={0} step={1} onChange={(hiddenCost) => touch(editSubAmount(state, "sub-scope", "sq", "hiddenCost", hiddenCost))} />
-                  <NumberField label="Sub mobilization" suffix={lineSuffix(state, "sub-mobilization", "sq")} value={lineAmount(state, "sub-mobilization", state.subMobilization)} min={0} step={1} onChange={(subMobilization) => touch(editSubAmount(state, "sub-mobilization", "sq", "subMobilization", subMobilization))} />
-                  <NumberField label="Company-provided equipment" suffix={lineSuffix(state, "sub-equipment", "sq")} value={lineAmount(state, "sub-equipment", state.subEquipment)} min={0} step={1} onChange={(subEquipment) => touch(editSubAmount(state, "sub-equipment", "sq", "subEquipment", subEquipment))} />
-                  <NumberField label="Additional oversight" suffix={lineSuffix(state, "sub-admin", "sq")} value={lineAmount(state, "sub-admin", state.subOversight)} min={0} step={1} onChange={(subOversight) => touch(editSubAmount(state, "sub-admin", "sq", "subOversight", subOversight))} />
-                  <NumberField label="Contingency" suffix={lineSuffix(state, "sub-contingency", "sq")} value={lineAmount(state, "sub-contingency", state.subContingency)} min={0} step={1} onChange={(subContingency) => touch(editSubAmount(state, "sub-contingency", "sq", "subContingency", subContingency))} />
-                </Group>
-                <Group title="Rate library">
-                  <p className="text-xs text-muted">Actual cost, estimating, and production rates stay separate. Nothing here is applied until you choose Apply.</p>
-                  <ul className="space-y-2">
-                    {library.map((rate) => (
-                      <li key={rate.id} className="rounded-lg border border-line p-3">
-                        <p className="font-medium">{rate.name}</p>
-                        <p className="text-xs text-muted">{money(rate.value)} {rate.unit} · {rate.category ?? rate.kind} · {rate.status} · {rate.market} · {rate.laborClass}</p>
-                        <p className="text-xs text-muted">{rate.effectiveDate} · {rate.source}</p>
-                        {rateFlag(rate) ? <p className="text-xs text-bad">{rateFlag(rate)}</p> : null}
-                        {rateUnitProblem(rate) ? <p className="text-xs text-bad">{rateUnitProblem(rate)}</p> : null}
-                        <button
-                          type="button"
-                          disabled={Boolean(rateUnitProblem(rate))}
-                          className="mt-2 min-h-11 text-sm font-semibold text-good disabled:text-muted"
-                          onClick={() => {
-                            const scale = UNION_SCALES.find((item) => rate.id === `union-${item.id}`);
-                            setState(scale ? applyUnionScale(state, scale.id) : applyRate(state, rate));
-                          }}
-                        >
-                          Apply
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                  <button
-                    type="button"
-                    className="min-h-11 rounded-lg border border-line px-3"
-                    onClick={() => {
-                      const next: LibraryRate[] = [
-                        {
-                          id: uid("rate"),
-                          name: "Saved burdened rate",
-                          value: Math.round(result.burdenedRate * 100) / 100,
-                          unit: "$/worker-hour",
-                          market: state.market,
-                          laborClass: state.laborClass,
-                          workType: state.workType,
-                          effectiveDate: new Date().toISOString().slice(0, 10),
-                          source: "Saved from the active scenario.",
-                          status: state.rateStatus === "verified" ? "verified" : "assumption",
-                          kind: "estimating",
-                          category: "wage",
-                          basis: "burdened",
-                          familyId: uid("family"),
-                          version: 1,
-                        },
-                        ...library,
-                      ];
-                      setLibrary(next);
-                      save("workforce-iq-rates", next);
-                    }}
-                  >
-                    Save current burdened rate
-                  </button>
-                </Group>
-              </div>
-            </div>
-          </details>
+          <button type="button" onClick={showAdvanced} className="mt-5 min-h-11 w-full rounded-lg border border-line px-3 text-sm font-semibold">
+            Advanced Modeling
+          </button>
         </aside>
       </div>
+
+      {projectMounted ? (
+        <div className={project && !compare ? "" : "hidden"}>
+          <ProjectModeler state={state} onClose={showQuick} onAdvanced={showAdvanced} />
+        </div>
+      ) : null}
+
+      {advanced && !compare && !project ? (
+        <AdvancedModel
+          state={state}
+          result={result}
+          crews={crews}
+          crewLabel={crewLabel}
+          library={library}
+          rateProfiles={rateProfiles}
+          profiles={profiles}
+          onState={setState}
+          onTouch={touch}
+          onTag={tag}
+          onLibrary={persistLibrary}
+          onRateProfiles={persistRateProfiles}
+          onBurdenProfiles={(next) => {
+            setProfiles(next);
+            save("workforce-iq-burden-profiles", next);
+          }}
+          onCrews={(next) => {
+            setCrews(next);
+            save("workforce-iq-crews", next.filter((crew) => !crew.locked));
+          }}
+          onClose={showQuick}
+          onCompare={() => {
+            setAdvanced(false);
+            setCompare(true);
+            window.scrollTo(0, 0);
+          }}
+        />
+      ) : null}
 
       {saving ? (
         <Dialog title="Save scenario" onClose={() => setSaving(false)}>
@@ -841,13 +528,446 @@ export function Dashboard() {
   );
 }
 
-function selectedUnion(state: DashboardState) {
-  const wage = blendedWage(state.positions);
-  const match = UNION_SCALES.find((scale) => state.laborClass === "Union" && scale.market === state.market && Math.abs(wage - scale.wage) < 0.001);
-  if (match) return match.id;
-  const baseline = defaultState();
-  if (state.laborClass === "Open Shop" && Math.abs(wage - baseline.positions[0].wage) < 0.001) return "baseline";
-  return "custom";
+function AssumptionNote({ state, burden }: { state: DashboardState; burden: number }) {
+  const notes = advancedNotes(state, burden);
+  return (
+    <p className="rounded-xl border border-line bg-surface px-4 py-3 text-sm">
+      {notes.length ? (
+        <>
+          <span className="font-semibold">In the total: </span>
+          {notes.join(", ")}.
+        </>
+      ) : (
+        "No extra cost assumptions."
+      )}
+    </p>
+  );
+}
+
+function ModelSection({ title, lede, children }: { title: string; lede: string; children: ReactNode }) {
+  return (
+    <section className="rounded-xl border border-line bg-surface p-4 shadow-sm sm:p-5">
+      <h2 className="text-lg font-bold">{title}</h2>
+      <p className="mt-1 text-sm text-muted">{lede}</p>
+      <div className="mt-4 space-y-4">{children}</div>
+    </section>
+  );
+}
+
+function CostBreakdown({ result }: { result: DashboardResult }) {
+  return (
+    <section className="rounded-xl border border-line bg-surface p-4 shadow-sm sm:p-5">
+      <h2 className="text-lg font-bold">Cost breakdown</h2>
+      <p className="mt-1 text-sm text-muted">In-house totals are one crew-day. Subcontract day totals use subcontract production. {result.exclusionsApplied ? "Excluded costs are in the combined modeled cost." : "Excluded costs stay visible and are labeled Not Applied. Their contribution is $0 until Include excluded costs is on. Entered amounts are kept."}</p>
+      <div className="mt-3 overflow-x-auto">
+        <table className="w-full min-w-[28rem] text-left text-sm">
+          <thead className="text-xs tracking-wide text-muted uppercase">
+            <tr>
+              <th className="py-2 font-medium">Component</th>
+              <th className="py-2 font-medium">In-house workforce</th>
+              <th className="py-2 font-medium">Subcontract</th>
+            </tr>
+          </thead>
+          <tbody>
+            {result.parts.map((part) => (
+              <tr key={part.label} className="border-t border-line">
+                <th className="py-2 pr-3 font-medium">{part.label}</th>
+                <td className="py-2 tabular-nums">{cell(part.self)}</td>
+                <td className="py-2 tabular-nums">{cell(part.sub)}</td>
+              </tr>
+            ))}
+            <tr className="border-t border-line font-semibold">
+              <th className="py-2">Total</th>
+              <td className="py-2 tabular-nums">{rateText(result.selfPerSq)} · {money(result.selfDay)}/day</td>
+              <td className="py-2 tabular-nums">{rateText(result.subPerSq)}{Number.isFinite(result.subDay) ? ` · ${money(result.subDay)} combined modeled / day` : ""}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <dl className="mt-3 space-y-1 text-sm">
+        <div className="flex justify-between gap-3"><dt>Subcontract contract value / day</dt><dd className="tabular-nums">{money(result.subContractDay)}</dd></div>
+        <div className="flex justify-between gap-3"><dt>Retained contractor costs / day</dt><dd className="tabular-nums">{money(result.subRetainedDay)}</dd></div>
+        <div className="flex justify-between gap-3"><dt>Excluded costs / day</dt><dd className="tabular-nums">{result.exclusionsApplied ? money(result.subExcludedDay) : "$0.00 · Not Applied"}</dd></div>
+        <div className="flex justify-between gap-3 font-semibold"><dt>Combined modeled cost / day</dt><dd className="tabular-nums">{money(result.subDay)}</dd></div>
+      </dl>
+      <p className="mt-2 text-xs text-muted">The contract value is the subcontract price. Retained costs are paid by the contractor, not to the subcontractor. Combined modeled cost equals the adjusted subcontract rate times subcontract production.</p>
+      {result.subCostLines.some((line) => line.note?.includes("Fixed amount was not spread")) ? <p className="mt-2 text-xs text-bad">A fixed subcontract cost has no quantity, so it was not added to the day total.</p> : null}
+    </section>
+  );
+}
+
+function AdvancedModel({
+  state,
+  result,
+  crews,
+  crewLabel,
+  library,
+  rateProfiles,
+  profiles,
+  onState,
+  onTouch,
+  onTag,
+  onLibrary,
+  onRateProfiles,
+  onBurdenProfiles,
+  onCrews,
+  onClose,
+  onCompare,
+}: {
+  state: DashboardState;
+  result: DashboardResult;
+  crews: CrewTemplate[];
+  crewLabel: string;
+  library: LibraryRate[];
+  rateProfiles: RateProfile[];
+  profiles: BurdenProfile[];
+  onState: Dispatch<SetStateAction<DashboardState>>;
+  onTouch: (partial: Partial<DashboardState>) => void;
+  onTag: (partial: Partial<DashboardState>) => void;
+  onLibrary: (rates: LibraryRate[]) => void;
+  onRateProfiles: (profiles: RateProfile[]) => void;
+  onBurdenProfiles: (profiles: BurdenProfile[]) => void;
+  onCrews: (crews: CrewTemplate[]) => void;
+  onClose: () => void;
+  onCompare: () => void;
+}) {
+  const [assumptionsOpen, setAssumptionsOpen] = useState(false);
+  const quickBurden = Number.isFinite(result.burden) && Math.abs(result.burden - QUICK_BURDEN) < 0.001;
+  const rows = result.positionRates.length
+    ? result.positionRates
+    : state.positions.map((position) => ({
+        id: position.id,
+        role: position.role,
+        headcount: position.headcount,
+        wage: position.wage,
+        burdenDollars: Number.NaN,
+        burdenPercent: Number.NaN,
+        burdenedRate: Number.NaN,
+      }));
+  return (
+    <div className="mx-auto max-w-[1240px] space-y-4 px-4 py-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold">Advanced Modeling</h2>
+          <p className="mt-1 text-sm text-muted">Same scenario as Quick Model. A change here updates those results immediately.</p>
+        </div>
+        <button type="button" onClick={onClose} className="min-h-11 rounded-lg border border-line bg-surface px-3 text-sm font-semibold">
+          Return to Quick Model
+        </button>
+      </div>
+      <AssumptionNote state={state} burden={result.burden} />
+      {result.blocked ? <p className="text-sm font-medium text-bad">{result.blocked}</p> : null}
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <Kpi label="In-House Cost/SQ" value={rateText(result.selfPerSq)} />
+        <Kpi label="Subcontract Cost/SQ" value={rateText(result.subPerSq)} />
+        <Kpi
+          label="Cost Advantage/SQ"
+          value={result.blocked || !Number.isFinite(result.advantage) ? "—" : result.cheaper === "tie" ? rateText(0) : rateText(Math.abs(result.advantage))}
+          tone={result.blocked || result.cheaper === "tie" ? "ink" : "good"}
+        />
+        <Kpi label="Break-Even SQ/Day" value={sqText(result.breakEven)} />
+      </div>
+      <dl className="grid gap-3 sm:grid-cols-3">
+        <Metric label="Labor-hours per SQ" value={Number.isFinite(result.laborHoursPerSq) ? result.laborHoursPerSq.toFixed(2) : "—"} />
+        <Metric label="Daily crew cost" value={money(result.selfDay)} />
+        <Metric label="Blended burdened rate" value={Number.isFinite(result.burdenedRate) ? `${money(result.burdenedRate)}/hr` : "—"} />
+      </dl>
+
+      <ModelSection title="Crew composition" lede="Each position keeps its own headcount and straight-time wage. A foreman is a normal position. Company supervision is a separate cost and is not added again on that wage. Editing positions changes crew size and the blended wage on Quick Model. Production stays at the entered squares.">
+        <label className="block text-sm font-medium">
+          Crew preset
+          <select
+            aria-label="Crew preset"
+            className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal"
+            value={crews.find((crew) => crew.name === crewLabel)?.id ?? "custom"}
+            onChange={(event) => {
+              const crew = crews.find((item) => item.id === event.target.value);
+              if (crew) onState((current) => ({ ...current, positions: crew.positions.map((position) => ({ ...position })) }));
+            }}
+          >
+            {crews.map((crew) => (
+              <option key={crew.id} value={crew.id}>{crew.name}</option>
+            ))}
+            <option value="custom" disabled>Custom crew</option>
+          </select>
+        </label>
+        <p className="text-xs text-muted">A preset replaces the positions. It does not change production.</p>
+        <CrewEditor
+          positions={state.positions}
+          onChange={(positions) => onTouch({ positions })}
+          onSaveTemplate={(name) => {
+            onCrews([...crews, { id: uid("crew"), name, positions: state.positions.map((position) => ({ ...position })) }]);
+          }}
+        />
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[28rem] text-left text-sm">
+            <thead className="text-xs tracking-wide text-muted uppercase">
+              <tr>
+                <th className="py-2 font-medium">Position</th>
+                <th className="py-2 font-medium">People</th>
+                <th className="py-2 font-medium">Wage</th>
+                <th className="py-2 font-medium">Burden</th>
+                <th className="py-2 font-medium">Burdened</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((rate) => (
+                <tr key={rate.id} className="border-t border-line">
+                  <th className="py-2 pr-3 font-medium">{rate.role}</th>
+                  <td className="py-2 tabular-nums">{rate.headcount}</td>
+                  <td className="py-2 tabular-nums">{money(rate.wage)}</td>
+                  <td className="py-2 tabular-nums">{Number.isFinite(rate.burdenDollars) ? `${money(rate.burdenDollars)} · ${(rate.burdenPercent * 100).toFixed(1)}%` : "—"}</td>
+                  <td className="py-2 tabular-nums">{Number.isFinite(rate.burdenedRate) ? `${money(rate.burdenedRate)}/hr` : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-sm">Daily crew cost {money(result.selfDay)}. That total includes labor, payroll burden, travel, equipment, and company supervision.</p>
+      </ModelSection>
+
+      <ModelSection
+        title="Payroll burden"
+        lede={quickBurden
+          ? "This scenario uses the 40% payroll burden. That 40% is the Other employment cost line until a line is changed or a saved profile is applied."
+          : `This scenario uses a ${Number.isFinite(result.burden) ? (result.burden * 100).toFixed(1) : "—"}% payroll burden, not the 40% starting assumption. Saved profiles replace these lines and do not change other saved scenarios.`}
+      >
+        <BurdenEditor
+          state={state}
+          profiles={profiles}
+          rates={result.positionRates}
+          warnings={result.burdenWarnings}
+          onLines={(burdenLines) => onTouch({ burdenLines, ...legacyBurdenFields(burdenLines) })}
+          onTax={(patch) => onTouch(patch)}
+          onApplyProfile={(profile) => onState(applyBurdenProfile(state, profile))}
+          onSaveProfile={(profile) => onBurdenProfiles([profile, ...profiles.filter((item) => item.id !== profile.id)])}
+        />
+        <p className="text-xs text-muted">Blended wage {money(result.blendedWage)} · burden {money(result.burdenDollars)} ({Number.isFinite(result.burden) ? `${(result.burden * 100).toFixed(2)}%` : "—"}) · burdened {money(result.burdenedRate)}/hr. The blend is weighted by headcount.</p>
+      </ModelSection>
+
+      <ModelSection title="Work schedule" lede="Choose 5×8, 4×10, 5×10, 6×10, or a custom split of regular and overtime hours. Quick Model paid hours are the regular hours plus the overtime that is turned on. Production stays at the entered squares.">
+        <Filter
+          label="Work schedule"
+          value={state.schedule}
+          options={SCHEDULES.map((item) => item.id)}
+          labels={SCHEDULES.map((item) => item.label)}
+          onChange={(schedule) => onState((current) => applySchedule(current, schedule as DashboardState["schedule"]))}
+        />
+        <p className="text-xs text-muted">{scheduleSummary(state)}</p>
+        <button type="button" className="min-h-11 text-left text-xs font-semibold text-muted" aria-expanded={assumptionsOpen} title={assumptionStatus(state).detail} onClick={() => setAssumptionsOpen((open) => !open)}>
+          {assumptionStatus(state).label}
+        </button>
+        {assumptionsOpen ? <p className="text-xs text-muted">{assumptionStatus(state).detail}</p> : null}
+        <NumberField label="Regular hours" value={state.hoursPerDay} min={1} step={0.5} onChange={(hoursPerDay) => onTag({ hoursPerDay, schedule: "custom" })} />
+        <label className="block text-sm font-medium">
+          Overtime
+          <select className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal" value={state.ot} onChange={(event) => onTag({ ot: event.target.value as DashboardState["ot"], schedule: "custom" })}>
+            <option value="base">Straight time</option>
+            <option value="current">Current overtime</option>
+            <option value="high">Long day</option>
+          </select>
+        </label>
+        <NumberField label="Overtime hours" value={state.otHours} min={0} step={0.5} onChange={(otHours) => onTag({ otHours, schedule: "custom" })} />
+        <NumberField label="Long-day overtime hours" value={state.highOtHours} min={0} step={0.5} onChange={(highOtHours) => onTag({ highOtHours, schedule: "custom" })} />
+        <NumberField label="OT multiplier" value={state.otMultiplier} min={1} step={0.25} onChange={(otMultiplier) => onTag({ otMultiplier })} />
+        <button type="button" aria-pressed={state.burdenOnOt} onClick={() => onTag({ burdenOnOt: !state.burdenOnOt })} className="min-h-11 rounded-lg border border-line px-3 text-left text-sm">
+          Burden on overtime: {state.burdenOnOt ? "On" : "Off"}
+        </button>
+      </ModelSection>
+
+      <ModelSection title="Travel and deployment" lede="Local, traveling, or hybrid. Driver and passenger pay, lodging, per diem, and transportation are separate from production squares. Local leaves these out of the total.">
+        <fieldset>
+          <legend className="text-sm font-medium">Deployment</legend>
+          <div className="mt-1 grid grid-cols-3 gap-1 rounded-lg bg-bg p-1">
+            {(["local", "traveling", "hybrid"] as const).map((id) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={state.deployment === id}
+                onClick={() => onTag({ deployment: id })}
+                className={`min-h-11 rounded-md text-sm font-semibold capitalize ${state.deployment === id ? "bg-good text-accent-ink" : "text-ink"}`}
+              >
+                {id}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+        <Group title="Travel">
+          <p className="text-xs text-muted">Used by Traveling, and by Hybrid at the share below. Local leaves these at zero in the total. Per diem starts at $50 as an estimating assumption.</p>
+          <NumberField label="Hybrid share" value={state.hybridShare} min={0} max={1} step={0.05} onChange={(hybridShare) => onTag({ hybridShare })} />
+          <NumberField label="Lodging" suffix="$/worker-day" value={state.lodging} min={0} step={5} onChange={(lodging) => onTouch({ lodging })} />
+          <NumberField label="Per diem" suffix="$/worker-day" value={state.perDiem} min={0} step={5} onChange={(perDiem) => onTouch({ perDiem })} />
+          <NumberField label="Mileage" suffix="$/crew-day" value={state.mileage} min={0} step={5} onChange={(mileage) => onTouch({ mileage })} />
+          <NumberField label="Vehicles" suffix="$/crew-day" value={state.vehicles} min={0} step={5} onChange={(vehicles) => onTouch({ vehicles })} />
+          <label className="block text-sm font-medium">
+            Paid travel
+            <select className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal" value={state.travelPay} onChange={(event) => onTag({ travelPay: event.target.value as TravelPay })}>
+              <option value="regular">Regular-rate paid travel</option>
+              <option value="overtime">Count travel hours as overtime</option>
+              <option value="none">Noncompensable travel</option>
+            </select>
+          </label>
+          <p className="text-xs text-muted">Lodging, per diem, mileage, vehicles, and mobilization stay separate from wages. Travel hours are not also added to the production day.</p>
+          <NumberField label="Paid travel time" suffix="hr/worker" value={state.paidTravelHours} min={0} step={0.5} onChange={(paidTravelHours) => onTouch({ paidTravelHours })} />
+          <NumberField label="Mobilization" suffix="$/crew-day" value={state.mobilization} min={0} step={25} onChange={(mobilization) => onTouch({ mobilization })} />
+        </Group>
+        <Group title="Travel compensation">
+          <p className="text-xs text-muted">Drivers default to 100% of the regular wage, with no extra premium unless the workweek requires overtime. Passengers default to 50%. A rate is never raised or lowered to meet a rule.</p>
+          <label className="block text-sm font-medium">
+            Travel classification
+            <select className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal" value={state.travelClass} onChange={(event) => onTag({ travelClass: event.target.value as TravelClass })}>
+              <option value="commute">Ordinary commuting</option>
+              <option value="between">Travel between jobsites</option>
+              <option value="special">Special one-day assignment</option>
+              <option value="overnight">Overnight travel</option>
+              <option value="other">Other compensable business travel</option>
+            </select>
+          </label>
+          <label className="block text-sm font-medium">
+            Jurisdiction
+            <input value={state.travelJurisdiction} onChange={(event) => onTag({ travelJurisdiction: event.target.value })} className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal" />
+          </label>
+          <NumberField label="Days in the workweek" value={state.daysPerWeek ?? workweekDays(state)} min={1} step={1} onChange={(daysPerWeek) => onState((current) => withWorkweek(current, daysPerWeek))} />
+          <NumberField label="Weekly overtime after" hint="FLSA uses 40. Not a state rule." suffix="hr" value={state.weeklyOtAfter} min={0} step={1} onChange={(weeklyOtAfter) => onState((current) => refreshSchedulePay({ ...current, weeklyOtAfter }))} />
+          <label className="block text-sm font-medium">
+            Daily overtime after
+            <input
+              type="text"
+              inputMode="decimal"
+              value={state.dailyOtAfter == null ? "" : String(state.dailyOtAfter)}
+              onChange={(event) => {
+                const text = event.target.value.trim();
+                const dailyOtAfter = text === "" ? null : Number(text);
+                onState((current) => refreshSchedulePay({ ...current, dailyOtAfter }));
+              }}
+              className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal"
+            />
+          </label>
+          <p className="text-xs text-muted">Leave daily overtime blank to apply no daily rule. Federal minimum wage is $7.25 under the FLSA and has not changed since 2009. It is not used unless you enter a minimum wage.</p>
+          <label className="block text-sm font-medium">
+            Minimum wage
+            <input
+              type="text"
+              inputMode="decimal"
+              value={state.minimumWage == null ? "" : String(state.minimumWage)}
+              onChange={(event) => {
+                const text = event.target.value.trim();
+                onTag({ minimumWage: text === "" ? null : Number(text) });
+              }}
+              className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal"
+            />
+          </label>
+          <NumberField label="Normal commute to exclude" hint="Special one-day assignment" suffix="hr" value={state.normalCommuteHours} min={0} step={0.25} onChange={(normalCommuteHours) => onTag({ normalCommuteHours })} />
+          <button type="button" aria-pressed={state.passengerOutsideNormalHours} onClick={() => onTag({ passengerOutsideNormalHours: !state.passengerOutsideNormalHours })} className="min-h-11 rounded-lg border border-line px-3 text-left text-sm">
+            Overnight passengers outside normal hours: {state.passengerOutsideNormalHours ? "Not paid" : "Paid"}
+          </button>
+          <p className="pt-2 text-sm font-medium">Driver</p>
+          <NumberField label="Number of drivers" value={state.driverCount} min={0} step={1} onChange={(driverCount) => onTag({ driverCount })} />
+          <NumberField label="Driver travel hours" hint="Per driver, not production" suffix="hr" value={state.driverHours} min={0} step={0.25} onChange={(driverHours) => onTag({ driverHours })} />
+          <NumberField label="Driver pay" suffix="%" value={state.driverPayPercent * 100} min={0} step={1} onChange={(value) => onTag({ driverPayPercent: value / 100 })} />
+          <p className="pt-2 text-sm font-medium">Passengers</p>
+          <NumberField label="Number of passengers" value={state.passengerCount} min={0} step={1} onChange={(passengerCount) => onTag({ passengerCount })} />
+          <NumberField label="Passenger travel hours" hint="Per passenger, not production" suffix="hr" value={state.passengerHours} min={0} step={0.25} onChange={(passengerHours) => onTag({ passengerHours })} />
+          <NumberField label="Passenger pay" suffix="%" value={state.passengerPayPercent * 100} min={0} step={1} onChange={(value) => onTag({ passengerPayPercent: value / 100 })} />
+          <div className="rounded-lg border border-line bg-bg p-3 text-sm">
+            <p className="font-medium">Travel compensation breakdown</p>
+            <p className="mt-1 text-xs text-muted">{result.travelIncluded.total > 0 ? "Included in the in-house total." : "Included in the in-house total: none."}</p>
+            <TravelLines split={result.travelIncluded} />
+            {result.travelExcluded.total > 0 ? (
+              <>
+                <p className="mt-3 text-xs font-medium text-bad">{state.deployment === "local" ? "Excluded from the total. Local deployment does not add these wages or expenses." : "Excluded from the total. Outside this deployment's share."}</p>
+                <TravelLines split={result.travelExcluded} />
+              </>
+            ) : null}
+            <p className="mt-2 text-xs text-muted">{result.travel.driverHours.toLocaleString("en-US", { maximumFractionDigits: 2 })} driver hours and {result.travel.passengerHours.toLocaleString("en-US", { maximumFractionDigits: 2 })} passenger hours are compensable. They are not included in production squares. Overtime premiums stay in the lines above.</p>
+          </div>
+          {result.travel.warnings.map((warning) => (
+            <p key={warning} className="rounded-lg border border-line bg-surface px-3 py-2 text-xs">{warning}</p>
+          ))}
+        </Group>
+      </ModelSection>
+
+      <ModelSection title="Equipment and supervision" lede="Company equipment, consumables, other overhead, and superintendent cost. Superintendent cost is not the wage of a foreman on the crew.">
+        <Group title="Equipment">
+          <NumberField label="Rental" suffix="$/crew-day" value={state.equipRental} min={0} step={10} onChange={(equipRental) => onTouch({ equipRental })} />
+          <NumberField label="Ownership" suffix="$/crew-day" value={state.equipOwnership} min={0} step={10} onChange={(equipOwnership) => onTouch({ equipOwnership })} />
+          <NumberField label="Fuel" suffix="$/crew-day" value={state.equipFuel} min={0} step={5} onChange={(equipFuel) => onTouch({ equipFuel })} />
+          <NumberField label="Maintenance" suffix="$/crew-day" value={state.equipMaintenance} min={0} step={5} onChange={(equipMaintenance) => onTouch({ equipMaintenance })} />
+          <NumberField label="Consumables" suffix="$/SQ" value={state.consumables} min={0} step={0.25} onChange={(consumables) => onTouch({ consumables })} />
+          <NumberField label="Other overhead" suffix="$/SQ" value={state.otherOverhead} step={0.25} onChange={(otherOverhead) => onTouch({ otherOverhead })} />
+        </Group>
+        <Group title="Supervision">
+          <NumberField label="Company supervision" suffix="$/day" value={state.selfSupervision} min={0} step={25} onChange={(selfSupervision) => onTouch({ selfSupervision })} />
+          <p className="text-xs text-muted">This is separate from subcontract supervision. It is not added on top of the sub figure, and it is not added on top of a foreman's wage.</p>
+        </Group>
+      </ModelSection>
+
+      <TrueSubcontract state={state} result={result} onChange={onTouch} />
+      <RateLibrary
+        library={library}
+        profiles={rateProfiles}
+        state={state}
+        headerExtra={
+          <button
+            type="button"
+            className="min-h-11 rounded-lg border border-line px-3 text-sm"
+            onClick={() => {
+              onLibrary([
+                {
+                  id: uid("rate"),
+                  name: "Saved burdened rate",
+                  value: Math.round(result.burdenedRate * 100) / 100,
+                  unit: "$/worker-hour",
+                  market: state.market,
+                  laborClass: state.laborClass,
+                  workType: state.workType,
+                  effectiveDate: new Date().toISOString().slice(0, 10),
+                  source: "Saved from the active scenario.",
+                  status: state.rateStatus === "verified" ? "verified" : "assumption",
+                  kind: "estimating",
+                  category: "wage",
+                  basis: "burdened",
+                  familyId: uid("family"),
+                  version: 1,
+                },
+                ...library,
+              ]);
+            }}
+          >
+            Save current burdened rate
+          </button>
+        }
+        onApply={(rate) => {
+          const problem = rateUnitProblem(rate);
+          if (problem) return;
+          const scale = UNION_SCALES.find((item) => rate.id === `union-${item.id}` && rate.version === 1 && rate.value === item.wage);
+          onState(scale ? { ...applyUnionScale(state, scale.id), rateProfileEdited: Boolean(state.rateProfileId) } : applyRate(state, rate));
+        }}
+        onLibrary={onLibrary}
+        onProfiles={onRateProfiles}
+        onApplyProfile={(profile) => {
+          const applied = applyRateProfile(state, profile, library);
+          onState(applied.state);
+          return applied.refused;
+        }}
+      />
+
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold">Analysis</h2>
+            <p className="mt-1 text-sm text-muted">The optimizer, sensitivity, and cost breakdown use this scenario. Comparison reads saved snapshots and does not change this one until you choose Edit.</p>
+          </div>
+          <button type="button" onClick={onCompare} className="min-h-11 rounded-lg bg-ink px-3 text-sm font-semibold text-surface">
+            Compare scenarios
+          </button>
+        </div>
+        <CostBreakdown result={result} />
+        <SensitivityPanel state={state} result={result} onChange={onTouch} />
+        <CrewOptimizer state={state} presets={crews} onApply={onTouch} />
+      </section>
+    </div>
+  );
 }
 
 const BURDEN_SECTIONS: { id: BurdenGroup; title: string; note: string }[] = [
@@ -1133,6 +1253,89 @@ function Kpi({ label, value, tone = "ink" }: { label: string; value: string; ton
   );
 }
 
+function Metric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-line bg-surface px-4 py-3">
+      <dt className="text-xs font-medium text-muted">{label}</dt>
+      <dd className="mt-1 text-lg font-semibold tabular-nums">{value}</dd>
+    </div>
+  );
+}
+
+function QuickCrew({ state, onSize, onEdit }: { state: DashboardState; onSize: (headcount: number) => void; onEdit: () => void }) {
+  const headcount = headcountOf(state.positions);
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor="crew-size" className="text-sm font-medium">Crew size</label>
+        <button type="button" onClick={onEdit} className="min-h-11 px-2 text-sm font-semibold text-good">Edit Crew</button>
+      </div>
+      <div className="mt-1 flex items-center gap-2">
+        <button type="button" aria-label="Decrease crew size" onClick={() => onSize(headcount - 1)} className="min-h-11 min-w-11 rounded-lg border border-line text-lg font-semibold">−</button>
+        <input id="crew-size" aria-label="Crew size" type="number" inputMode="numeric" step={1} value={Number.isFinite(headcount) ? headcount : ""} onChange={(event) => { const next = event.target.valueAsNumber; if (Number.isFinite(next)) onSize(next); }} className="min-h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm tabular-nums" />
+        <button type="button" aria-label="Increase crew size" onClick={() => onSize(headcount + 1)} className="min-h-11 min-w-11 rounded-lg border border-line text-lg font-semibold">+</button>
+      </div>
+      <p className="mt-1 text-xs text-muted">Workers. Changing the size keeps each wage and the squares per day.</p>
+    </div>
+  );
+}
+
+function QuickWage({ state, burdenedRate, burden, onWage, onEdit }: { state: DashboardState; burdenedRate: number; burden: number; onWage: (wage: number) => void; onEdit: () => void }) {
+  const uniform = wagesAreUniform(state.positions);
+  const shown = uniform ? numWage(state) : blendedWage(state.positions);
+  const quickBurden = Math.abs(burden - QUICK_BURDEN) < 0.001;
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor="blended-wage" className="text-sm font-medium">Blended hourly wage</label>
+        <button type="button" onClick={onEdit} className="min-h-11 px-2 text-sm font-semibold text-good">Edit Crew</button>
+      </div>
+      <span className="mt-1 flex min-h-11 items-center rounded-lg border border-line bg-surface">
+        <input id="blended-wage" aria-label="Blended hourly wage" type="number" inputMode="decimal" step={0.25} value={Number.isFinite(shown) ? shown : ""} onChange={(event) => { const next = event.target.valueAsNumber; if (Number.isFinite(next)) onWage(next); }} className="min-h-11 w-full bg-transparent px-3 text-sm outline-none" />
+        <span className="pr-3 text-xs whitespace-nowrap text-muted">$/hour</span>
+      </span>
+      <p className="mt-1 text-xs text-muted">{uniform ? "Simplified assumption: every worker is paid this straight-time wage." : "Weighted from the crew. Changing this applies one wage to every worker."}</p>
+      <p className="mt-1 text-sm font-medium tabular-nums">Burdened rate {Number.isFinite(burdenedRate) ? `${money(burdenedRate)}/hr` : "—"} · {quickBurden ? "40% payroll burden" : `payroll burden ${(burden * 100).toFixed(1)}%`}</p>
+    </div>
+  );
+}
+
+function numWage(state: DashboardState) {
+  const active = state.positions.find((position) => position.headcount > 0) ?? state.positions[0];
+  return active ? active.wage : 0;
+}
+
+function QuickHours({ state, paidHours, onHours }: { state: DashboardState; paidHours: number; onHours: (hours: number) => void }) {
+  const overtime = state.ot === "high" ? state.highOtHours : state.ot === "current" ? state.otHours : 0;
+  return (
+    <div>
+      <NumberField label="Paid hours per day" value={Number.isFinite(paidHours) ? paidHours : state.hoursPerDay} step={0.5} suffix="hr" onChange={onHours} />
+      <p className="mt-1 text-xs text-muted">{overtime > 0 ? `${trimHours(state.hoursPerDay)} regular + ${trimHours(overtime)} overtime. Production stays at the entered squares.` : "No overtime on this day. Production stays at the entered squares."}</p>
+    </div>
+  );
+}
+
+function trimHours(value: number) {
+  return Math.abs(value - Math.round(value)) < 0.05 ? String(Math.round(value)) : value.toFixed(1);
+}
+
+function QuickProduction({ state, onChange }: { state: DashboardState; onChange: (crewProduction: number) => void }) {
+  const production = Number.isFinite(state.crewProduction) ? state.crewProduction : 0;
+  const perWorker = workerProduction(state);
+  return (
+    <div>
+      <p className="text-sm font-medium">Crew production</p>
+      <input aria-label="Crew production slider" type="range" min={Math.min(4, production)} max={Math.max(48, production)} step={0.5} value={production} onChange={(event) => onChange(Number(event.target.value))} className="mt-2 h-11 w-full accent-[var(--color-good)]" />
+      <label className="mt-1 flex items-center gap-2">
+        <span className="sr-only">Crew production amount</span>
+        <input aria-label="Crew production" type="number" inputMode="decimal" step={0.5} value={Number.isFinite(state.crewProduction) ? state.crewProduction : ""} onChange={(event) => { const next = event.target.valueAsNumber; if (Number.isFinite(next)) onChange(next); }} className="min-h-11 w-24 rounded-lg border border-line bg-surface px-3 text-sm tabular-nums" />
+        <span className="text-sm text-muted">SQ/day</span>
+      </label>
+      <p className="mt-1 text-xs text-muted">{Number.isFinite(perWorker) ? `${perWorker.toFixed(2)} SQ per worker per day` : "SQ per worker needs a crew and a production rate."}</p>
+    </div>
+  );
+}
+
 function CostBars({ self, sub, cheaper }: { self: number; sub: number; cheaper: "self" | "sub" | "tie" }) {
   if (!Number.isFinite(self) || !Number.isFinite(sub)) {
     return <p className="mt-4 text-sm text-muted">Costs stay blank until the inputs are valid.</p>;
@@ -1188,35 +1391,6 @@ function BreakEvenTrack({ modeled, breakEven, above }: { modeled: number; breakE
   );
 }
 
-function RegionalFactor({ value, warning, onChange }: { value: number | null; warning: string | null; onChange: (value: number | null) => void }) {
-  const [text, setText] = useState(value == null ? "" : String(value));
-  useEffect(() => {
-    if (value == null || !Number.isFinite(value)) return;
-    if (Number(text) === value) return;
-    setText(String(value));
-  }, [value, text]);
-  return (
-    <label className="block text-sm font-medium">
-      Regional factor
-      <input
-        type="text"
-        inputMode="decimal"
-        aria-invalid={warning != null}
-        value={text}
-        onChange={(event) => {
-          const next = event.target.value;
-          setText(next);
-          const trimmed = next.trim();
-          if (trimmed === "") onChange(null);
-          else onChange(Number(trimmed));
-        }}
-        className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal"
-      />
-      {warning ? <p className="mt-1 text-xs font-normal text-bad">{warning}</p> : null}
-    </label>
-  );
-}
-
 function NumberField({ label, hint, value, onChange, suffix, min, max, step }: { label: string; hint?: string; value: number; onChange: (value: number) => void; suffix?: string; min?: number; max?: number; step?: number }) {
   return (
     <label className="block">
@@ -1261,6 +1435,7 @@ function RateLibrary({
   onLibrary,
   onProfiles,
   onApplyProfile,
+  headerExtra,
 }: {
   library: LibraryRate[];
   profiles: RateProfile[];
@@ -1269,6 +1444,7 @@ function RateLibrary({
   onLibrary: (rates: LibraryRate[]) => void;
   onProfiles: (profiles: RateProfile[]) => void;
   onApplyProfile: (profile: RateProfile) => string[];
+  headerExtra?: ReactNode;
 }) {
   const blank = (): LibraryRate => ({
     id: uid("rate"),
@@ -1343,9 +1519,10 @@ function RateLibrary({
     setNotice("Saved in the library. The open scenario was not changed.");
   };
   return (
-    <details className="rounded-xl border border-line bg-surface shadow-sm">
-      <summary className="cursor-pointer px-4 py-3 text-base font-bold sm:px-5">Rate library</summary>
-      <div className="space-y-4 px-4 pb-4 sm:px-5">
+    <section className="rounded-xl border border-line bg-surface p-4 shadow-sm sm:p-5">
+      <h2 className="text-lg font-bold">Rate library</h2>
+      <div className="mt-4 space-y-4">
+        {headerExtra}
         <p className="text-sm text-muted">Rates stay in the library until you apply them. Applying changes only the scenario on screen. Saved scenarios keep their own numbers and the profile they were stored with.</p>
         {notice ? <p className="text-sm">{notice}</p> : null}
         <div className="flex flex-wrap gap-2">
@@ -1462,7 +1639,7 @@ function RateLibrary({
           </div>
         </div>
       </div>
-    </details>
+    </section>
   );
 }
 
@@ -1471,10 +1648,10 @@ function TrueSubcontract({ state, result, onChange }: { state: DashboardState; r
   const gap = result.subAdjusted - result.subQuote;
   const edit = (id: string, partial: Partial<(typeof lines)[number]>) => onChange(updateSubLine(state, id, partial));
   return (
-    <details className="rounded-xl border border-line bg-surface shadow-sm">
-      <summary className="cursor-pointer px-4 py-3 text-base font-bold sm:px-5">True subcontract cost</summary>
-      <div className="space-y-4 px-4 pb-4 sm:px-5">
-        <p className="text-sm text-muted">Blank costs stay at zero. Nothing here is added just because a subcontractor is used. Day costs use subcontract production, not the in-house slider. Known costs and estimated allowances are labeled.</p>
+    <section className="rounded-xl border border-line bg-surface p-4 shadow-sm sm:p-5">
+      <h2 className="text-lg font-bold">Subcontract costs</h2>
+      <div className="mt-4 space-y-4">
+        <p className="text-sm text-muted">The subcontract labor price is the Quick Model subcontract rate. Blank costs stay at zero. Day costs use subcontract production, not the in-house crew production. Known costs and estimated allowances are labeled.</p>
         <label className="block max-w-xs text-sm font-medium">
           Subcontract production
           <span className="mt-1 flex min-h-11 items-center rounded-lg border border-line bg-surface">
@@ -1567,78 +1744,11 @@ function TrueSubcontract({ state, result, onChange }: { state: DashboardState; r
           <p key={`${warning}-${index}`} className="rounded-lg border border-line bg-bg px-3 py-2 text-xs">{warning}</p>
         ))}
       </div>
-    </details>
+    </section>
   );
 }
 
-function ProductionBar({ state, onChange }: { state: DashboardState; onChange: (crewProduction: number) => void }) {
-  const perWorker = workerProduction(state);
-  const production = Number.isFinite(state.crewProduction) ? state.crewProduction : 0;
-  return (
-    <div className="mx-auto max-w-[1240px] px-4 pb-3 sm:px-6">
-      <div className="flex flex-col gap-3 md:flex-row md:items-center">
-        <p className="text-xs font-semibold tracking-wide text-muted uppercase md:w-40 md:shrink-0">Crew production</p>
-        <input
-          aria-label="Crew production slider"
-          type="range"
-          min={Math.min(4, production)}
-          max={Math.max(48, production)}
-          step={0.5}
-          value={production}
-          onChange={(event) => onChange(Number(event.target.value))}
-          className="h-11 w-full min-w-0 flex-1 accent-[var(--color-good)]"
-        />
-        <label className="flex items-center gap-2 md:ml-auto">
-          <span className="sr-only">Crew production amount</span>
-          <input
-            aria-label="Crew production"
-            type="number"
-            inputMode="decimal"
-            step={0.5}
-            value={Number.isFinite(state.crewProduction) ? state.crewProduction : ""}
-            onChange={(event) => {
-              const next = event.target.valueAsNumber;
-              if (Number.isFinite(next)) onChange(next);
-            }}
-            className="min-h-11 w-24 rounded-lg border border-line bg-surface px-3 text-sm tabular-nums"
-          />
-          <span className="text-sm whitespace-nowrap text-muted">SQ/day</span>
-        </label>
-      </div>
-      <p className="mt-1 text-xs text-muted md:pl-40">{Number.isFinite(perWorker) ? `${perWorker.toFixed(2)} SQ per worker per day` : "SQ per worker per day needs a crew and a numeric production rate."}</p>
-    </div>
-  );
-}
-
-function RateNotice({ state, onApply }: { state: DashboardState; onApply: (state: DashboardState) => void }) {
-  const notice = rateTransparency(state);
-  if (!notice.warning && !notice.unavailable) return null;
-  const apply = () => {
-    if (notice.apply === "union") {
-      const scale = unionScaleForMarket(state.market);
-      if (scale) onApply(applyUnionScale(state, scale.id));
-      return;
-    }
-    if (notice.apply === "open-shop") onApply(applyUnionScale(state, "baseline"));
-  };
-  return (
-    <div className="mx-auto flex max-w-[1240px] flex-wrap items-center gap-x-4 gap-y-2 px-4 pb-3 sm:px-6">
-      <p className="text-sm">
-        <span className="font-semibold">{notice.classification}</span>
-        <span className="text-muted"> · {notice.status}. {notice.source}</span>
-      </p>
-      {notice.unavailable ? <p className="text-sm font-semibold">Verified rate unavailable.</p> : null}
-      {notice.warning ? <p className="text-sm">{notice.warning}</p> : null}
-      {notice.apply ? (
-        <button type="button" onClick={apply} className="min-h-11 rounded-lg bg-ink px-3 text-sm font-semibold text-surface">
-          Apply Available Rate Profile
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
-function CrewOptimizer({ state, presets, onApply, onMin }: { state: DashboardState; presets: CrewTemplate[]; onApply: (partial: Partial<DashboardState>) => void; onMin: (minForemen: number) => void }) {
+function CrewOptimizer({ state, presets, onApply }: { state: DashboardState; presets: CrewTemplate[]; onApply: (partial: Partial<DashboardState>) => void }) {
   const [mode, setMode] = useState<"same" | "per-worker">("same");
   const [squaresPerWorker, setSquaresPerWorker] = useState<number | null>(null);
   const compared = useMemo(() => compareCrewSizes(state, presets, { mode, squaresPerWorker }), [state, presets, mode, squaresPerWorker]);
@@ -1659,33 +1769,6 @@ function CrewOptimizer({ state, presets, onApply, onMin }: { state: DashboardSta
         {mode === "per-worker" ? (
           <NumberField label="Squares per worker-day" suffix="SQ" value={squaresPerWorker ?? 0} step={0.05} onChange={(value) => setSquaresPerWorker(value)} />
         ) : null}
-        <div>
-          <p className="text-sm font-medium">Minimum required foremen</p>
-          <div className="mt-1 flex items-center gap-2">
-            <div className="grid flex-1 grid-cols-3 gap-1 rounded-lg bg-bg p-1">
-              {[0, 1, 2].map((count) => (
-                <button key={count} type="button" aria-pressed={state.minForemen === count && state.minForemenConfirmed} onClick={() => onMin(count)} className={`min-h-11 rounded-md text-sm font-semibold ${state.minForemen === count && state.minForemenConfirmed ? "bg-good text-accent-ink" : ""}`}>
-                  {count}
-                </button>
-              ))}
-            </div>
-            <label className="text-xs font-semibold text-muted">
-              Custom
-              <input
-                type="number"
-                inputMode="numeric"
-                step={1}
-                aria-label="Custom foreman minimum"
-                value={Number.isFinite(state.minForemen) ? state.minForemen : 0}
-                onChange={(event) => {
-                  const next = event.target.valueAsNumber;
-                  if (Number.isFinite(next)) onMin(next);
-                }}
-                className="mt-1 min-h-11 w-20 rounded-lg border border-line bg-surface px-2 text-sm font-normal text-ink"
-              />
-            </label>
-          </div>
-        </div>
       </div>
       <div className="mt-4 grid gap-3 lg:grid-cols-3">
         {compared.cards.map((card) => {
@@ -1700,8 +1783,6 @@ function CrewOptimizer({ state, presets, onApply, onMin }: { state: DashboardSta
               {card.feasible ? (
                 <dl className="mt-3 space-y-1 text-sm">
                   <Row label="Headcount" value={String(card.headcount)} />
-                  <Row label="Foremen" value={String(card.foremen)} />
-                  <Row label="Production participation" value={card.participation} />
                   <Row label="SQ per worker per day" value={card.perWorker == null ? "—" : card.perWorker.toFixed(2)} />
                   <Row label="Burdened rate" value={`${money(card.burdenedRate)}/hr`} />
                   <Row label="Daily crew cost" value={money(card.selfDay)} />
@@ -1712,8 +1793,7 @@ function CrewOptimizer({ state, presets, onApply, onMin }: { state: DashboardSta
                 </dl>
               ) : (
                 <div className="mt-3">
-                  <p className="text-sm text-muted">Foremen {card.foremen} · {card.participation}</p>
-                  <p className="mt-1 text-sm font-medium">{card.missing}</p>
+                  <p className="text-sm font-medium">{card.missing}</p>
                 </div>
               )}
               {card.productivityNote ? <p className="mt-3 text-sm">{card.productivityNote}</p> : null}
@@ -1734,8 +1814,168 @@ function CrewOptimizer({ state, presets, onApply, onMin }: { state: DashboardSta
   );
 }
 
-function lineBasis(state: DashboardState) {
-  return state.subLines?.find((item) => item.id === "sub-labor")?.basis ?? "sq";
+function HoursProductionPanel({
+  state,
+  result,
+  onApply,
+}: {
+  state: DashboardState;
+  result: DashboardResult;
+  onApply: (paidHours: number, production: number) => void;
+}) {
+  const matrix = useMemo(() => hoursProductionMatrix(state), [state]);
+  const [selected, setSelected] = useState<{ paidHours: number; production: number } | null>(null);
+  const chosen = selected ? matrix.cells.find((cell) => cell.paidHours === selected.paidHours && cell.production === selected.production) ?? null : null;
+  const gaps = matrix.cells
+    .filter((cell) => Number.isFinite(cell.selfPerSq) && Number.isFinite(cell.subPerSq))
+    .map((cell) => Math.abs(cell.subPerSq - cell.selfPerSq));
+  const span = Math.max(1, ...gaps);
+  const hasSub = matrix.cells.some((cell) => Number.isFinite(cell.subPerSq));
+  const finiteSelf = matrix.cells.map((cell) => cell.selfPerSq).filter((value) => Number.isFinite(value));
+  const lowSelf = finiteSelf.length ? Math.min(...finiteSelf) : 0;
+  const highSelf = finiteSelf.length ? Math.max(...finiteSelf) : 1;
+  const dailyNote =
+    matrix.dailyOtAfter != null && matrix.dailyOtAfter > 0
+      ? ` Daily overtime starts after ${trimHours(matrix.dailyOtAfter)} hours.`
+      : " Daily overtime is off.";
+
+  return (
+    <article className="rounded-xl border border-line bg-surface p-4 shadow-sm sm:p-5">
+      <h2 className="text-lg font-bold">Hours vs. production</h2>
+      <p className="mt-1 text-sm text-muted">
+        Fully loaded cost per square. A longer day does not add squares, and more squares do not change paid hours. Overtime uses this {matrix.days}-day week and the {trimHours(matrix.weeklyOtAfter)}-hour weekly threshold.{dailyNote}
+      </p>
+      <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+        <Metric label="Current hours" value={Number.isFinite(result.paidHours) ? `${trimHours(result.paidHours)} / worker` : "—"} />
+        <Metric label="Current production" value={sqText(result.crewSquares)} />
+        <Metric label="Current cost per SQ" value={rateText(result.selfPerSq)} />
+        <Metric label="Break-even production" value={sqText(result.breakEven)} />
+        <Metric label="Labor-hours per SQ" value={Number.isFinite(result.laborHoursPerSq) ? result.laborHoursPerSq.toFixed(2) : "—"} />
+      </dl>
+      {result.blocked ? <p className="mt-3 text-sm text-bad">{result.blocked}</p> : null}
+      {!matrix.cells.some((cell) => cell.current) && !result.blocked ? (
+        <p className="mt-3 text-sm text-muted">The current hours or production are not on a grid point, so no cell is marked.</p>
+      ) : null}
+      <div className="mt-4 flex flex-wrap gap-3 text-xs text-muted">
+        <span className="inline-flex items-center gap-2"><span className="h-3 w-3 rounded-sm bg-good" /> Lower than subcontract</span>
+        <span className="inline-flex items-center gap-2"><span className="h-3 w-3 rounded-sm bg-bad" /> Higher than subcontract</span>
+        <span className="inline-flex items-center gap-2"><span className="h-3 w-3 rounded-sm bg-warn" /> Even with subcontract</span>
+        <span className="inline-flex items-center gap-2"><span className="h-3 w-3 rounded-sm border-2 border-ink" /> Current scenario</span>
+      </div>
+      <p className="mt-2 text-xs text-muted">Pale cells are close to the subcontract price. Stronger color is farther from it.{hasSub ? ` Subcontract reference ${rateText(result.subPerSq)}.` : ""}</p>
+      <div className="mt-4 overflow-x-auto">
+        <table className="w-full min-w-[40rem] border-separate border-spacing-1 text-center">
+          <caption className="sr-only">Fully loaded in-house cost per square by paid hours and crew production</caption>
+          <thead>
+            <tr>
+              <th className="sticky left-0 bg-surface p-1 text-left text-xs font-medium text-muted">Hours \ SQ/day</th>
+              {matrix.production.map((production) => (
+                <th key={production} scope="col" className="p-1 text-xs font-semibold">{production}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {matrix.hours.map((paidHours) => {
+              const row = matrix.cells.filter((cell) => cell.paidHours === paidHours);
+              const overtime = row[0]?.overtimeHours ?? 0;
+              return (
+                <tr key={paidHours}>
+                  <th scope="row" className="sticky left-0 bg-surface p-1 text-left text-xs font-semibold">
+                    <span className="block">{trimHours(paidHours)}h</span>
+                    <span className="block font-normal text-muted">{trimHours(overtime)} OT</span>
+                  </th>
+                  {row.map((cell) => {
+                    const active = chosen?.paidHours === cell.paidHours && chosen.production === cell.production;
+                    return (
+                      <td key={cell.production} className="p-0">
+                        <button
+                          type="button"
+                          aria-pressed={active}
+                          aria-current={cell.current ? "true" : undefined}
+                          aria-label={`${trimHours(cell.paidHours)} paid hours, ${cell.production} squares per day, ${rateText(cell.selfPerSq)}`}
+                          onClick={() => setSelected({ paidHours: cell.paidHours, production: cell.production })}
+                          className={`min-h-11 w-full rounded-lg px-1 py-2 text-xs font-semibold tabular-nums sm:text-sm ${active ? "ring-2 ring-ink ring-offset-2 ring-offset-surface" : ""}`}
+                          style={cellTone(cell, span, lowSelf, highSelf, hasSub)}
+                        >
+                          {gridMoney(cell.selfPerSq)}
+                        </button>
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="text-sm">
+          {chosen ? (
+            <>
+              <p className="font-medium">
+                {trimHours(chosen.paidHours)} paid hours · {trimHours(chosen.regularHours)} regular + {trimHours(chosen.overtimeHours)} overtime · {chosen.production} SQ/day
+              </p>
+              <p className="mt-1 text-muted">
+                {chosen.blocked
+                  ? chosen.blocked
+                  : `${rateText(chosen.selfPerSq)} in-house · ${rateText(chosen.subPerSq)} subcontract · ${Number.isFinite(chosen.laborHoursPerSq) ? `${chosen.laborHoursPerSq.toFixed(2)} labor-hours/SQ` : "labor-hours not calculated"} · break-even at these hours ${sqText(chosen.breakEven)}`}
+              </p>
+              {chosen.current ? <p className="mt-1 text-muted">This is the open scenario.</p> : null}
+            </>
+          ) : (
+            <p className="text-muted">Select a cell, then apply those hours and squares to the open scenario.</p>
+          )}
+        </div>
+        <button
+          type="button"
+          disabled={!chosen || Boolean(chosen.blocked) || chosen.current}
+          onClick={() => chosen && onApply(chosen.paidHours, chosen.production)}
+          className="min-h-11 rounded-lg bg-ink px-3 text-sm font-semibold text-surface disabled:opacity-40"
+        >
+          Apply This Scenario
+        </button>
+      </div>
+      <p className="mt-2 text-xs text-muted">Applying updates the open scenario only. Saved scenarios are not changed.</p>
+      {state.productiveHours != null ? (
+        <p className="mt-1 text-xs text-muted">This scenario also has productive hours. The matrix prices the column squares directly. Applying a cell clears that scaling so the selected squares stay.</p>
+      ) : null}
+    </article>
+  );
+}
+
+function gridMoney(value: number) {
+  if (!Number.isFinite(value)) return "—";
+  return value.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+}
+
+function cellTone(
+  cell: { selfPerSq: number; subPerSq: number; current: boolean },
+  span: number,
+  lowSelf: number,
+  highSelf: number,
+  hasSub: boolean,
+): { background: string; boxShadow: string } {
+  const ring = cell.current ? "inset 0 0 0 2px var(--color-ink)" : "";
+  if (!Number.isFinite(cell.selfPerSq)) return { background: "var(--color-bg)", boxShadow: ring };
+  let name: "good" | "bad" | "warn" = "warn";
+  let amount = 18;
+  if (hasSub && Number.isFinite(cell.subPerSq)) {
+    const gap = cell.subPerSq - cell.selfPerSq;
+    if (Math.abs(gap) >= 0.01) {
+      name = gap > 0 ? "good" : "bad";
+      amount = 14 + Math.round(28 * Math.min(1, Math.abs(gap) / span));
+    }
+  } else if (highSelf > lowSelf) {
+    const rank = (cell.selfPerSq - lowSelf) / (highSelf - lowSelf);
+    name = rank <= 0.5 ? "good" : "bad";
+    amount = 14 + Math.round(28 * Math.abs(rank - 0.5) * 2);
+  }
+  const color = name === "good" ? "var(--color-good)" : name === "bad" ? "var(--color-bad)" : "var(--color-warn)";
+  const bar = `inset 0 -3px 0 ${color}`;
+  return {
+    background: `color-mix(in srgb, ${color} ${amount}%, var(--color-surface))`,
+    boxShadow: ring ? `${ring}, ${bar}` : bar,
+  };
 }
 
 function SensitivityPanel({ state, result, onChange }: { state: DashboardState; result: ReturnType<typeof buildDashboard>; onChange: (partial: Partial<DashboardState>) => void }) {
@@ -1755,7 +1995,6 @@ function SensitivityPanel({ state, result, onChange }: { state: DashboardState; 
       {narrative.subMoves ? <p className="mt-1 text-xs text-muted">The subcontract line changed because subcontract production changed. The in-house slider does not move it.</p> : <p className="mt-1 text-xs text-muted">The subcontract line stays at the subcontract production rate. It does not follow the in-house slider.</p>}
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <NumberField label="Production per worker-day" suffix="SQ" value={Number.isFinite(perWorker) ? perWorker : 0} step={0.05} onChange={(value) => onChange(withWorkerProduction(state, value))} />
-        <NumberField label="Paid hours per day" suffix="hr" value={Number.isFinite(result.paidHours) ? result.paidHours : state.hoursPerDay} step={0.5} onChange={(paid) => onChange(withPaidHours(state, paid))} />
         <label className="block text-sm font-medium">
           Productive hours per day
           <input
@@ -1774,7 +2013,7 @@ function SensitivityPanel({ state, result, onChange }: { state: DashboardState; 
         </button>
       </div>
       {headcountOf(state.positions) <= 0 ? <p className="mt-2 text-xs text-muted">Add crew members before production per worker can be set. The crew was not changed.</p> : null}
-      {sensitivity.note ? <p className="mt-3 text-sm text-bad">{sensitivity.note}</p> : null}
+      {sensitivity.points.length === 0 && sensitivity.note ? <p className="mt-3 text-sm text-bad">{sensitivity.note}</p> : null}
       <SensitivityChart curve={sensitivity.curve} breakEven={state.holdCrewCost ? result.breakEven : Number.NaN} current={result.crewSquares} currentCost={result.selfPerSq} />
       <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
         <Row label="Current production" value={sqText(result.crewSquares)} />
@@ -2035,42 +2274,14 @@ function CrewEditor({ positions, onChange, onSaveTemplate }: { positions: Dashbo
     onChange(positions.map((position) => (position.id === id ? { ...position, ...partial } : position)));
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted">{headcountOf(positions)} people. Wages are straight-time base rates, before burden. The blended rate updates from headcount, not from an unconnected override.</p>
-      {positions.map((position, index) => (
+      <p className="text-sm text-muted">{headcountOf(positions)} people. Wages are straight-time base rates, before burden. A foreman is entered here like any other position. Company supervision is a separate cost and is not added again on this wage.</p>
+      {positions.map((position) => (
         <div key={position.id} className="space-y-2 rounded-lg border border-line p-2">
           <div className="grid grid-cols-[minmax(0,1fr)_5rem_6rem_auto] gap-2">
             <input aria-label="Role" value={position.role} onChange={(event) => update(position.id, { role: event.target.value })} className="min-h-11 rounded-lg border border-line px-2 text-sm" />
             <input aria-label="Headcount" type="number" min={0} step={1} value={position.headcount} onChange={(event) => update(position.id, { headcount: event.target.valueAsNumber || 0 })} className="min-h-11 rounded-lg border border-line px-2 text-sm" />
             <input aria-label="Hourly wage" type="number" min={0} step={0.25} value={position.wage} onChange={(event) => update(position.id, { wage: event.target.valueAsNumber || 0 })} className="min-h-11 rounded-lg border border-line px-2 text-sm" />
             <button type="button" className="min-h-11 px-2 text-sm text-bad" disabled={positions.length === 1} onClick={() => onChange(positions.filter((item) => item.id !== position.id))}>Remove</button>
-          </div>
-          <div className="grid gap-2 sm:grid-cols-3">
-            <label className="text-xs font-semibold text-muted">
-              Role classification
-              <select aria-label={`Role classification ${index + 1}`} value={position.classification || ""} onChange={(event) => onChange(positions.map((item) => (item.id === position.id ? classifyPosition(item, event.target.value as RoleClass | "") : item)))} className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-2 text-sm font-normal text-ink">
-                <option value="">Unconfirmed</option>
-                <option value="Foreman">Foreman</option>
-                <option value="Lead Installer">Lead Installer</option>
-                <option value="Installer">Installer</option>
-                <option value="Other">Other</option>
-              </select>
-            </label>
-            <label className="text-xs font-semibold text-muted">
-              Counts toward supervision
-              <select aria-label={`Counts toward supervision ${index + 1}`} value={position.countsAsForeman == null ? "unconfirmed" : position.countsAsForeman ? "yes" : "no"} onChange={(event) => update(position.id, event.target.value === "unconfirmed" ? { countsAsForeman: undefined } : { countsAsForeman: event.target.value === "yes" })} className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-2 text-sm font-normal text-ink">
-                <option value="unconfirmed">Unconfirmed</option>
-                <option value="yes">Yes</option>
-                <option value="no">No</option>
-              </select>
-            </label>
-            <label className="text-xs font-semibold text-muted">
-              Counts toward production
-              <select aria-label={`Counts toward production ${index + 1}`} value={position.countsAsProduction == null ? "unconfirmed" : position.countsAsProduction ? "yes" : "no"} onChange={(event) => update(position.id, event.target.value === "unconfirmed" ? { countsAsProduction: undefined } : { countsAsProduction: event.target.value === "yes" })} className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-2 text-sm font-normal text-ink">
-                <option value="unconfirmed">Unconfirmed</option>
-                <option value="yes">Yes</option>
-                <option value="no">No</option>
-              </select>
-            </label>
           </div>
         </div>
       ))}
