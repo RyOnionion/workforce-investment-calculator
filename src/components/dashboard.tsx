@@ -31,6 +31,7 @@ import {
   legacySubLines,
   normalizeLibraryRate,
   normalizeState,
+  paidHoursOf,
   productionSensitivity,
   rateFlag,
   rateUnitProblem,
@@ -1471,7 +1472,7 @@ function laborMisses(state: DashboardState, quantity: number, planLower: Project
     cases.push({ name: "25% slower day", next: { ...state, crewProduction: squares * 0.75, productiveHours: null, productionBasis: "held" } });
     cases.push({ name: "25% faster day", next: { ...state, crewProduction: squares * 1.25, productiveHours: null, productionBasis: "held" } });
   }
-  if (Math.abs(state.hoursPerDay - 10) > 0.05) cases.push({ name: "10-hour day, squares stay", next: withPaidHours(state, 10) });
+  if (Math.abs(paidHoursOf(state) - 10) > 0.05) cases.push({ name: "10-hour day, squares stay", next: withPaidHours(state, 10) });
   if (men > 1) cases.push({ name: "One fewer man, squares stay", next: applyCrewCount(state, men - 1, "day") });
   if (men > 0) cases.push({ name: "One more man, squares stay", next: applyCrewCount(state, men + 1, "day") });
   return cases
@@ -1482,7 +1483,7 @@ function laborMisses(state: DashboardState, quantity: number, planLower: Project
       const flips = priced.lower !== planLower && priced.lower != null && planLower != null;
       return { name: item.name, delta, flips, note: flips ? `Lower-cost option becomes ${lower}.` : `Still ${lower === "Not calculated" ? "not calculated" : lower.toLowerCase()}.` };
     })
-    .filter((row) => Number.isFinite(row.delta))
+    .filter((row) => Number.isFinite(row.delta) && Math.abs(row.delta) >= 0.5)
     .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
 }
 
@@ -1746,13 +1747,15 @@ function FormulaStep({ n, label, value, suffix, min, step, presets, stepper = fa
 }
 
 function QuantityControl({ label, value, min, step, suffix, presets = [], stepper = false, onChange }: { label: string; value: number; min: number; step: number; suffix: string; presets?: number[]; stepper?: boolean; onChange: (value: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
   const shown = Number.isFinite(value) ? value : min;
-  const nudge = (direction: number) => onChange(Math.max(min, Math.round((shown + direction * step) * 100) / 100));
+  const display = String(Math.round(shown * 100) / 100);
+  const nudge = (direction: number) => onChange(Math.max(min, Math.round((Number(display) + direction * step) * 100) / 100));
   const selected = (preset: number) => Math.abs(shown - preset) < 0.001;
   return (
     <div className="mt-2">
       <div className="flex items-center gap-2">
-        {stepper ? <button type="button" aria-label={`Decrease ${label}`} onClick={() => nudge(-1)} className="min-h-11 min-w-11 rounded-lg border border-line text-lg font-semibold">−</button> : null}
+        {stepper ? <button type="button" aria-label={`Decrease ${label}`} onClick={() => { setDraft(null); nudge(-1); }} className="min-h-11 min-w-11 rounded-lg border border-line text-lg font-semibold">−</button> : null}
         <label className="flex min-h-11 min-w-0 flex-1 items-center rounded-lg border border-line">
           <span className="sr-only">{label}</span>
           <input
@@ -1760,22 +1763,26 @@ function QuantityControl({ label, value, min, step, suffix, presets = [], steppe
             type="number"
             inputMode="decimal"
             min={min}
-            step={step}
-            value={shown}
+            step="any"
+            value={draft ?? display}
+            onFocus={() => setDraft(display)}
+            onBlur={() => setDraft(null)}
             onChange={(event) => {
-              const next = event.target.valueAsNumber;
-              if (Number.isFinite(next) && next >= min) onChange(next);
+              const text = event.target.value;
+              setDraft(text);
+              const next = Number(text);
+              if (text.trim() !== "" && Number.isFinite(next) && next >= min) onChange(next);
             }}
             className="min-h-11 w-full bg-transparent px-3 text-center text-base font-semibold outline-none"
           />
           <span className="pr-3 text-xs whitespace-nowrap text-muted">{suffix}</span>
         </label>
-        {stepper ? <button type="button" aria-label={`Increase ${label}`} onClick={() => nudge(1)} className="min-h-11 min-w-11 rounded-lg border border-line text-lg font-semibold">+</button> : null}
+        {stepper ? <button type="button" aria-label={`Increase ${label}`} onClick={() => { setDraft(null); nudge(1); }} className="min-h-11 min-w-11 rounded-lg border border-line text-lg font-semibold">+</button> : null}
       </div>
       {presets.length ? (
         <div className="mt-2 flex flex-wrap gap-2">
           {presets.map((preset) => (
-            <button key={preset} type="button" aria-pressed={selected(preset)} onClick={() => onChange(preset)} className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${selected(preset) ? "bg-ink text-surface" : "border border-line"}`}>
+            <button key={preset} type="button" aria-pressed={selected(preset)} onClick={() => { setDraft(null); onChange(preset); }} className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${selected(preset) ? "bg-ink text-surface" : "border border-line"}`}>
               {preset.toLocaleString("en-US")}
             </button>
           ))}
@@ -1874,9 +1881,10 @@ function NumberField({ label, hint, value, onChange, suffix, min, max, step }: {
         <input
           type="number"
           inputMode="decimal"
+          aria-label={label}
           min={min}
           max={max}
-          step={step}
+          step="any"
           value={Number.isFinite(value) ? value : 0}
           onChange={(event) => {
             const next = event.target.valueAsNumber;
