@@ -418,7 +418,6 @@ export function Dashboard() {
       ) : null}
 
       <div className={`mx-auto max-w-[1240px] space-y-4 px-4 py-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6 ${compare || advanced || project || decision ? "hidden" : ""}`}>
-        <MissList state={state} quantity={checkQuantity} onQuantity={setCheckQuantity} lower={decisionQuote.lower} />
         <LaborFormula
           state={state}
           result={result}
@@ -479,6 +478,8 @@ export function Dashboard() {
                   : `${sqText(Math.abs(result.productionGap))} below break-even.`}
             </p>
           </article>
+
+          <MissList state={state} quantity={checkQuantity} onQuantity={setCheckQuantity} lower={decisionQuote.lower} />
 
           <HoursProductionPanel
             state={state}
