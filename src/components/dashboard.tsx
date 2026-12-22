@@ -418,6 +418,7 @@ export function Dashboard() {
       ) : null}
 
       <div className={`mx-auto max-w-[1240px] space-y-4 px-4 py-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6 ${compare || advanced || project || decision ? "hidden" : ""}`}>
+        <MissList state={state} quantity={checkQuantity} onQuantity={setCheckQuantity} lower={decisionQuote.lower} />
         <LaborFormula
           state={state}
           result={result}
@@ -436,7 +437,6 @@ export function Dashboard() {
           }}
           onEditCrew={() => setEditingCrew(true)}
         />
-        <MissList state={state} quantity={checkQuantity} onQuantity={setCheckQuantity} lower={decisionQuote.lower} />
         <div className="grid gap-4 lg:grid-cols-[minmax(0,7fr)_minmax(18rem,3fr)]">
         <section className="min-w-0 space-y-4">
           {result.blocked ? <p className="text-sm font-medium text-bad">{result.blocked}</p> : null}
@@ -1443,11 +1443,8 @@ function MissList({ state, quantity, onQuantity, lower, presets = true }: { stat
       </div>
       <ul className="mt-2 divide-y divide-line">
         {misses.map((row) => (
-          <li key={row.name} className="flex items-baseline justify-between gap-3 py-2">
-            <span>
-              <span className="block text-sm">{row.name}</span>
-              <span className="text-xs text-muted">{row.note}</span>
-            </span>
+          <li key={row.name} className="flex items-baseline justify-between gap-3 py-1.5">
+            <span className="text-sm">{row.name}{row.flips ? <span className="mt-0.5 block text-xs text-muted">{row.note}</span> : null}</span>
             <span className={`shrink-0 text-sm font-semibold tabular-nums ${row.delta > 0 ? "text-bad" : row.delta < 0 ? "text-good" : ""}`}>{signedMoney(row.delta)}</span>
           </li>
         ))}
