@@ -10,6 +10,7 @@ import {
   assumptionStatus,
   blendedWage,
   buildDashboard,
+  modelProject,
   compareCrewSizes,
   compareScenarios,
   compareRateVersions,
@@ -58,6 +59,7 @@ import {
   type CrewTemplate,
   type DashboardResult,
   type DashboardState,
+  type ProjectModel,
   type LibraryRate,
   type PositionBurden,
   type RateCategory,
@@ -186,6 +188,8 @@ export function Dashboard() {
   const [project, setProject] = useState(false);
   const [projectMounted, setProjectMounted] = useState(false);
   const [advanced, setAdvanced] = useState(false);
+  const [decision, setDecision] = useState(false);
+  const [checkQuantity, setCheckQuantity] = useState(500);
   const [slots, setSlots] = useState(["ref-local", "ref-travel", "ref-sub"]);
   const [slotStrategy, setSlotStrategy] = useState<Array<Strategy | null>>([null, null, null]);
   const [saving, setSaving] = useState(false);
@@ -225,6 +229,7 @@ export function Dashboard() {
   }, [hydrated, state]);
 
   const result = useMemo(() => buildDashboard(state), [state]);
+  const decisionQuote = useMemo(() => modelProject(state, checkQuantity), [state, checkQuantity]);
   const references = useMemo(() => referenceScenarios(), []);
   const crewLabel = crewName(crews, state.positions);
 
@@ -246,6 +251,7 @@ export function Dashboard() {
     setEditingCrew(false);
     setCompare(false);
     setProject(false);
+    setDecision(false);
     setAdvanced(true);
     window.scrollTo(0, 0);
   };
@@ -254,6 +260,17 @@ export function Dashboard() {
     setAdvanced(false);
     setCompare(false);
     setProject(false);
+    setDecision(false);
+    window.scrollTo(0, 0);
+  };
+
+  const showDecision = () => {
+    setEditingCrew(false);
+    setCompare(false);
+    setProject(false);
+    setAdvanced(false);
+    setDecision(true);
+    setMenuOpen(false);
     window.scrollTo(0, 0);
   };
 
@@ -263,6 +280,7 @@ export function Dashboard() {
     setCompare(false);
     setAdvanced(false);
     setProject(true);
+    setDecision(false);
     setMenuOpen(false);
     window.scrollTo(0, 0);
   };
@@ -319,6 +337,13 @@ export function Dashboard() {
               <p className="mt-1 truncate text-xs text-muted">by Ryan McCutchan · In-house workforce vs. subcontract labor</p>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => (decision ? showQuick() : showDecision())}
+            className="min-h-11 rounded-lg border border-line bg-surface px-3 text-sm font-semibold"
+          >
+            {decision ? "Labor" : "Decision"}
+          </button>
           <div className="relative">
             <button
               type="button"
@@ -335,8 +360,9 @@ export function Dashboard() {
                 <div role="menu" className="absolute right-0 z-50 mt-2 w-64 rounded-xl border border-line bg-surface p-2 shadow-lg">
                   <MenuItem onClick={() => { setHelp((open) => !open); setMenuOpen(false); }}>How to use</MenuItem>
                   <MenuItem onClick={() => { setScenarioName(`Scenario ${scenarios.length + 1}`); setSaving(true); setMenuOpen(false); }}>Save Scenario</MenuItem>
+                  <MenuItem pressed={decision} onClick={() => { setMenuOpen(false); decision ? showQuick() : showDecision(); }}>Decision check</MenuItem>
                   <MenuItem pressed={advanced} onClick={() => { setMenuOpen(false); advanced ? showQuick() : showAdvanced(); }}>Advanced Modeling</MenuItem>
-                  <MenuItem onClick={() => { setMenuOpen(false); setAdvanced(false); setProject(false); setCompare(true); window.scrollTo(0, 0); }}>Compare Scenarios</MenuItem>
+                  <MenuItem onClick={() => { setMenuOpen(false); setDecision(false); setAdvanced(false); setProject(false); setCompare(true); window.scrollTo(0, 0); }}>Compare Scenarios</MenuItem>
                   <MenuItem pressed={project} onClick={() => { setMenuOpen(false); showProject(); }}>Project Cost</MenuItem>
                   <MenuItem onClick={() => { setMenuOpen(false); reset(); }}>Reset</MenuItem>
                   <MenuItem
@@ -391,7 +417,7 @@ export function Dashboard() {
         />
       ) : null}
 
-      <div className={`mx-auto max-w-[1240px] space-y-4 px-4 py-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6 ${compare || advanced || project ? "hidden" : ""}`}>
+      <div className={`mx-auto max-w-[1240px] space-y-4 px-4 py-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6 ${compare || advanced || project || decision ? "hidden" : ""}`}>
         <LaborFormula
           state={state}
           result={result}
@@ -477,12 +503,19 @@ export function Dashboard() {
             <NumberField label="Subcontract rate" value={lineAmount(state, "sub-labor", state.subRate)} suffix={lineSuffix(state, "sub-labor", "sq")} min={0} step={1} onChange={(subRate) => touch(editSubAmount(state, "sub-labor", "sq", "subRate", subRate))} />
           </div>
 
-          <button type="button" onClick={showAdvanced} className="mt-5 min-h-11 w-full rounded-lg border border-line px-3 text-sm font-semibold">
+          <button type="button" onClick={showDecision} className="mt-5 min-h-11 w-full rounded-lg bg-ink px-3 text-sm font-semibold text-surface">
+            Decision check
+          </button>
+          <button type="button" onClick={showAdvanced} className="mt-2 min-h-11 w-full rounded-lg border border-line px-3 text-sm font-semibold">
             Advanced Modeling
           </button>
         </aside>
         </div>
       </div>
+
+      {decision && !compare && !advanced && !project ? (
+        <DecisionCheck quantity={checkQuantity} onQuantity={setCheckQuantity} model={decisionQuote} onClose={showQuick} />
+      ) : null}
 
       {dial ? (
         <CostDial
@@ -1297,6 +1330,102 @@ function Filter({ label, value, options, labels, onChange }: { label: string; va
 }
 
 type CostDialId = "self" | "sub" | "advantage" | "break";
+
+function DecisionCheck({
+  quantity,
+  onQuantity,
+  model,
+  onClose,
+}: {
+  quantity: number;
+  onQuantity: (value: number) => void;
+  model: ProjectModel;
+  onClose: () => void;
+}) {
+  const lowerName = model.lower === "self" ? "In-house" : model.lower === "sub" ? "Subcontractor" : model.lower === "tie" ? "Same cost" : "Not calculated";
+  const won = model.lower === "self" || model.lower === "sub";
+  const advantage = Number.isFinite(model.difference) ? money(Math.abs(model.difference)) : "—";
+  const perSqGap = Number.isFinite(model.inHouse.perSq) && Number.isFinite(model.subcontract.perSq) ? rateText(Math.abs(model.inHouse.perSq - model.subcontract.perSq)) : "—";
+  const sliderValue = Math.min(5000, Math.max(25, Number.isFinite(quantity) ? quantity : 500));
+  const onGrid = quantity >= 25 && quantity <= 5000 && quantity % 25 === 0;
+  return (
+    <div className="mx-auto max-w-[760px] space-y-3 px-4 py-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold">Decision check</h2>
+          <p className="mt-1 text-sm text-muted">Same labor screen. This only scales that cost to a job size.</p>
+        </div>
+        <button type="button" onClick={onClose} className="min-h-11 shrink-0 rounded-lg border border-line bg-surface px-3 text-sm font-semibold">Back to labor</button>
+      </div>
+      <section className="rounded-xl border border-line bg-surface px-4 py-3">
+        {model.blocked ? <p className="text-sm font-medium text-bad">{model.blocked}</p> : (
+          <>
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <p className="text-[11px] font-semibold tracking-wide text-muted">LOWER-COST OPTION</p>
+                <p className={`text-2xl leading-none font-bold ${won ? "text-good" : ""}`}>{lowerName}</p>
+              </div>
+              <div className="sm:text-right">
+                <p className={`text-3xl leading-none font-bold tabular-nums ${won ? "text-good" : ""}`}>{advantage}</p>
+                <p className="mt-1 text-sm text-muted">advantage · {perSqGap} difference</p>
+              </div>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <div className={`rounded-lg px-3 py-2 ${model.lower === "self" ? "bg-good/15" : "bg-bg"}`}>
+                <p className="text-[11px] font-medium text-muted">In-house</p>
+                <p className={`text-xl font-bold tabular-nums ${model.lower === "self" ? "text-good" : ""}`}>{money(model.inHouse.total)}</p>
+                <p className="text-xs text-muted">{rateText(model.inHouse.perSq)}</p>
+              </div>
+              <div className={`rounded-lg px-3 py-2 ${model.lower === "sub" ? "bg-good/15" : "bg-bg"}`}>
+                <p className="text-[11px] font-medium text-muted">Subcontractor</p>
+                <p className={`text-xl font-bold tabular-nums ${model.lower === "sub" ? "text-good" : ""}`}>{money(model.subcontract.total)}</p>
+                <p className="text-xs text-muted">{rateText(model.subcontract.perSq)}</p>
+              </div>
+            </div>
+            <p className="mt-2 text-xs text-muted">Lowest price only. Not a recommendation for how to run the job.</p>
+          </>
+        )}
+      </section>
+      <section className="rounded-xl border border-line bg-surface px-4 py-3">
+        <p className="text-sm font-semibold">Job size</p>
+        <input
+          aria-label="Decision job size"
+          type="range"
+          min={onGrid ? 25 : 1}
+          max={5000}
+          step={onGrid ? 25 : 1}
+          value={sliderValue}
+          onChange={(event) => onQuantity(Number(event.target.value))}
+          className="mt-2 h-11 w-full accent-[var(--color-good)]"
+        />
+        <label className="mt-2 flex min-h-11 items-center rounded-lg border border-line">
+          <span className="sr-only">Exact squares</span>
+          <input
+            aria-label="Exact decision squares"
+            type="number"
+            inputMode="decimal"
+            min={1}
+            step={1}
+            value={Number.isFinite(quantity) ? quantity : ""}
+            onChange={(event) => {
+              const next = event.target.valueAsNumber;
+              if (Number.isFinite(next) && next > 0) onQuantity(next);
+            }}
+            className="min-h-11 w-full bg-transparent px-3 text-base font-semibold outline-none"
+          />
+          <span className="pr-3 text-xs text-muted">SQ</span>
+        </label>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {[250, 500, 1000, 5000].map((preset) => (
+            <button key={preset} type="button" aria-pressed={quantity === preset} onClick={() => onQuantity(preset)} className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${quantity === preset ? "bg-ink text-surface" : "border border-line"}`}>
+              {preset.toLocaleString("en-US")}
+            </button>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
 
 function MenuItem({ children, onClick, pressed = false }: { children: ReactNode; onClick: () => void; pressed?: boolean }) {
   return (
