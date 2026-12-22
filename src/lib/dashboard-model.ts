@@ -2124,6 +2124,20 @@ export function withWorkerProduction(state: DashboardState, perWorker: number): 
   return { ...state, crewProduction: perWorker * heads, positions: state.positions.map((position) => ({ ...position })) };
 }
 
+export type CrewPace = "day" | "man";
+
+/** Changes headcount. A day pace keeps the crew's squares. A man pace keeps each worker's squares and the crew total follows. */
+export function applyCrewCount(state: DashboardState, headcount: number, pace: CrewPace): DashboardState {
+  if (!Number.isFinite(headcount)) return state;
+  const count = Math.max(1, Math.round(headcount));
+  if (pace === "man") {
+    const per = workerProduction(state);
+    const sized = withCrewSize(state, count);
+    return per > 0 ? withWorkerProduction(sized, per) : sized;
+  }
+  return withCrewSize(state, count);
+}
+
 export function withPaidHours(state: DashboardState, paid: number): DashboardState {
   const days = workweekDays(state);
   const split = overtimeSplit(paid, days, num(state.weeklyOtAfter), state.dailyOtAfter);

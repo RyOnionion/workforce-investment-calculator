@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { applyBurdenProfile, applyFederalWageBases, applyHoursProduction, applyManualUnion, applyProjectOverrides, applyRate, applyRateProfile, applySchedule, applyUnionScale, assumptionStatus, blendedWage, buildDashboard, burdenWarnings, classifyPosition, classificationConfirmed, compareCrewSizes, compareRateVersions, compareScenarios, defaultBurdenProfiles, defaultCrews, defaultLibrary, defaultRateProfiles, defaultState, editSubAmount, explainCostGap, foremanCount, hoursProductionMatrix, modelProject, normalizeState, optimizeCrews, optimizerRequestFromState, positionCountsAsForeman, productionSensitivity, QUICK_BURDEN, rateFlag, rateTransparency, referenceScenarios, scenarioProblems, scheduleSummary, selectLaborClass, selectMarket, selectWorkType, sensitivityNarrative, strategySlices, updateSubLine, withCrewSize, withLaborClass, withMarket, withUniformWage, withWorkerProduction, wagesAreUniform } from "./dashboard-model.ts";
+import { applyBurdenProfile, applyCrewCount, applyFederalWageBases, applyHoursProduction, applyManualUnion, applyProjectOverrides, applyRate, applyRateProfile, applySchedule, applyUnionScale, assumptionStatus, blendedWage, buildDashboard, burdenWarnings, classifyPosition, classificationConfirmed, compareCrewSizes, compareRateVersions, compareScenarios, defaultBurdenProfiles, defaultCrews, defaultLibrary, defaultRateProfiles, defaultState, editSubAmount, explainCostGap, foremanCount, headcountOf, hoursProductionMatrix, modelProject, normalizeState, optimizeCrews, optimizerRequestFromState, positionCountsAsForeman, productionSensitivity, QUICK_BURDEN, rateFlag, rateTransparency, referenceScenarios, scenarioProblems, scheduleSummary, selectLaborClass, selectMarket, selectWorkType, sensitivityNarrative, strategySlices, updateSubLine, withCrewSize, withLaborClass, withMarket, withPaidHours, withUniformWage, withWorkerProduction, wagesAreUniform } from "./dashboard-model.ts";
 
 describe("workforce iq dashboard", () => {
   it("keeps the straight-time quote comparison from the existing model", () => {
@@ -46,6 +46,24 @@ describe("workforce iq dashboard", () => {
     const hours = { ...flat, hoursPerDay: 10, ot: "current" as const, otHours: 2 };
     assert.equal(buildDashboard(hours).crewSquares, 16);
     assert.ok(buildDashboard(hours).selfDay > priced.selfDay);
+  });
+
+  it("builds the day's squares from men times squares per man and leaves hours on the cost", () => {
+    const start = defaultState();
+    const more = applyCrewCount(start, 10, "man");
+    assert.equal(headcountOf(more.positions), 10);
+    assert.equal(more.crewProduction, 20);
+    const held = applyCrewCount(start, 10, "day");
+    assert.equal(headcountOf(held.positions), 10);
+    assert.equal(held.crewProduction, 16);
+    const longer = withPaidHours(more, 10);
+    assert.equal(longer.crewProduction, 20);
+    const priced = buildDashboard(longer);
+    const straight = priced.dayParts.straightWages + priced.dayParts.straightBurden;
+    const withOt = straight + priced.dayParts.overtime;
+    assert.ok(priced.dayParts.overtime > 1000);
+    assert.ok(Math.abs(straight - 3382.4 * 10 / 8) < 1);
+    assert.ok(Math.abs(withOt + priced.dayParts.overhead * priced.crewSquares - priced.selfDay) < 0.05);
   });
 
   it("weights wages by headcount", () => {
