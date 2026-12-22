@@ -154,10 +154,14 @@ export type DashboardState = {
   /** When true, a production change spreads the same crew-day cost. It does not change the dashboard by itself. */
   holdCrewCost: boolean;
   subRate: number;
+  /** Squares on the open project. The dashboard, project screen, optimizer, and saved scenarios all read this. */
+  projectQuantity: number;
   deployment: Deployment;
   hybridShare: number;
   selfSupervision: number;
   subSupervision: number;
+  /** "entered" means a person set subcontract supervision. Old saves omit it. */
+  subSupervisionEntry?: "entered";
   includeExclusions: boolean;
   hiddenCost: number;
   subMobilization: number;
@@ -178,6 +182,8 @@ export type DashboardState = {
   equipMaintenance: number;
   consumables: number;
   otherOverhead: number;
+  /** "entered" means a person set this amount. Old saves omit it, so a retired default is kept and disclosed. */
+  overheadEntry?: "entered";
   ot: OtCase;
   otHours: number;
   highOtHours: number;
@@ -354,11 +360,40 @@ export const SCHEDULES: { id: Schedule; label: string; days: number | null; paid
   { id: "custom", label: "Custom", days: null, paidHours: null },
 ];
 
-const WAGE = 37.75;
-const BURDENED = 44.5;
-/** Straight-time payroll burden used by the quick model. 0.40 means 40%. */
-export const QUICK_BURDEN = 0.4;
+const WAGE = 45;
+const BURDENED = 45;
+/** The labor rate is the full worker-hour cost. Payroll burden is not added on top. */
+export const MIN_LABOR_RATE = 45;
+export const QUICK_BURDEN = 0;
+/** Retired application defaults. A saved scenario may still contain them. They are not removed without confirmation. */
+export const RETIRED_OVERHEAD_PER_SQ = 1;
+export const RETIRED_SUB_SUPERVISION_PER_DAY = 500;
 const LEGACY_BURDEN = QUICK_BURDEN;
+
+export const PROJECT_SIZE_MIN = 1;
+export const PROJECT_SIZE_MAX = 5000;
+export const PROJECT_SIZE_STEP = 25;
+
+/** Slider stops are 25 SQ from 25 through 5,000. A drag at the bottom lands on 1 SQ. */
+export function projectSizeFromSlider(value: number) {
+  if (!Number.isFinite(value)) return 500;
+  const stepped = Math.round(value / PROJECT_SIZE_STEP) * PROJECT_SIZE_STEP;
+  if (stepped < PROJECT_SIZE_STEP) return PROJECT_SIZE_MIN;
+  return Math.min(PROJECT_SIZE_MAX, Math.max(PROJECT_SIZE_STEP, stepped));
+}
+
+/** Typed sizes can be any quantity of at least 1 SQ, including above the slider. */
+export function projectSizeFromField(value: number): number | null {
+  if (!Number.isFinite(value) || value < PROJECT_SIZE_MIN) return null;
+  return value;
+}
+
+export function subcontractTransparency(result: Pick<DashboardResult, "subQuote" | "subPerSq">) {
+  const quote = result.subQuote;
+  const adjusted = result.subPerSq;
+  const additional = Number.isFinite(quote) && Number.isFinite(adjusted) ? adjusted - quote : Number.NaN;
+  return { quote, additional, adjusted, hasAdditional: Number.isFinite(additional) && additional > 0.005 };
+}
 
 const SS_WAGE_BASE_2026 = {
   year: 2026,
@@ -489,20 +524,21 @@ export function defaultState(): DashboardState {
     efficiencyPercent: 100,
     productiveHours: null,
     holdCrewCost: true,
-    subRate: 450,
+    subRate: 175,
+    projectQuantity: 500,
     deployment: "local",
     hybridShare: 0.5,
     selfSupervision: 0,
-    subSupervision: 500,
+    subSupervision: 0,
     includeExclusions: false,
-    hiddenCost: 45.7624,
+    hiddenCost: 0,
     subMobilization: 0,
     subEquipment: 0,
     subOversight: 0,
     subContingency: 0,
     subLines: null,
     lodging: 0,
-    perDiem: 50,
+    perDiem: 0,
     mileage: 0,
     vehicles: 0,
     paidTravelHours: 0,
@@ -512,12 +548,12 @@ export function defaultState(): DashboardState {
     equipFuel: 0,
     equipMaintenance: 0,
     consumables: 0,
-    otherOverhead: 1,
+    otherOverhead: 0,
     ot: "base",
     otHours: 2,
     highOtHours: 4,
     otMultiplier: 1.5,
-    burdenOnOt: true,
+    burdenOnOt: false,
     rateStatus: "assumption",
     rateProfileId: null,
     rateProfileName: "",
@@ -582,37 +618,20 @@ export function defaultLibrary(): LibraryRate[] {
     },
     {
       id: "est-sub",
-      name: "Subcontract midpoint",
-      value: 450,
+      name: "Subcontract price",
+      value: 175,
       unit: "$/SQ",
       market: "Custom",
       laborClass: "Open Shop",
       workType: "TPO",
       effectiveDate: "2026-01-01",
-      source: "Midpoint of the $400–$500 quote band. Not a verified company cost.",
+      source: "Dashboard comparison quote. Additional subcontract costs are not included.",
       status: "assumption",
       kind: "estimating",
       category: "subcontract",
       familyId: "est-sub",
       version: 1,
     },
-    ...UNION_SCALES.map((scale) => ({
-      id: `union-${scale.id}`,
-      name: `${scale.local} journeyman`,
-      value: scale.wage,
-      unit: "$/worker-hour",
-      market: scale.market,
-      laborClass: "Union",
-      workType: "TPO",
-      effectiveDate: scale.effective,
-      source: scale.source,
-      status: "published" as const,
-      kind: "actual" as const,
-      category: "wage" as const,
-      familyId: `union-${scale.id}`,
-      version: 1,
-      basis: "base" as const,
-    })),
   ];
 }
 
@@ -620,6 +639,11 @@ export type CrewTemplate = { id: string; name: string; positions: Position[]; lo
 
 export function defaultCrews(): CrewTemplate[] {
   return [{ id: "crew-8", name: "8-person crew", positions: defaultPositions(), locked: true }];
+}
+
+export function chargeableWage(wage: number) {
+  const rate = num(wage);
+  return rate >= MIN_LABOR_RATE ? rate : MIN_LABOR_RATE;
 }
 
 export function blendedWage(positions: Position[]) {
@@ -635,7 +659,7 @@ export function headcountOf(positions: Position[]) {
 
 export function statusLabel(status: RateStatus) {
   if (status === "verified") return "Verified rate";
-  if (status === "published") return "Published union scale";
+  if (status === "published") return "Saved rate";
   if (status === "custom") return "Custom scenario rate";
   return "Estimating assumption";
 }
@@ -645,11 +669,7 @@ export function assumptionStatus(state: DashboardState) {
     return { label: "Verified rate", detail: "Marked verified in this scenario. No source was added by the app." };
   }
   if (state.rateStatus === "published") {
-    const scale = unionScaleForMarket(state.market);
-    return {
-      label: "Published rate",
-      detail: scale ? `${scale.local}. Effective ${scale.effective}. ${scale.source} Not a verified company cost.` : "Published union scale. Not a verified company cost.",
-    };
+    return { label: "Saved rate", detail: "A previously saved rate is on this scenario. It is not a verified company cost." };
   }
   if (state.rateProfileId && !state.rateProfileEdited) {
     return { label: "Saved rate profile", detail: `${state.rateProfileName || "Saved profile"} is applied. This scenario keeps its own copy.` };
@@ -757,6 +777,13 @@ export function unionScaleForMarket(market: string) {
   return UNION_SCALES.find((scale) => scale.market === market) ?? null;
 }
 
+const UNION_ASSUMPTION_IDS = new Set(UNION_SCALES.flatMap((scale) => [`union-${scale.id}`, `profile-${scale.id}`]));
+
+/** Union scales are not part of this version. Saved copies of those ids are dropped. */
+export function withoutUnionAssumptions<T extends { id: string }>(items: T[]): T[] {
+  return items.filter((item) => !UNION_ASSUMPTION_IDS.has(item.id));
+}
+
 export function burdenLinesForFringe(fringe: number | null) {
   return defaultBurdenLines().map((line) => {
     const cleared = { ...line, percent: 0, hourly: 0, excluded: false, label: line.id === "benefits-health" ? "Health and welfare" : line.label };
@@ -791,7 +818,7 @@ export function applyUnionScale(state: DashboardState, id: string): DashboardSta
     ...state,
     market: scale.market,
     laborClass: "Union",
-    positions: state.positions.map((position) => ({ ...position, wage: scale.wage })),
+    positions: state.positions.map((position) => ({ ...position, wage: chargeableWage(scale.wage) })),
     burdenLines: lines,
     ...legacy,
     rateStatus: "published",
@@ -831,7 +858,7 @@ export function applyManualUnion(state: DashboardState): DashboardState {
     ...state,
     laborClass: entry.laborClass.trim() || "Union",
     market: entry.jurisdiction.trim() || state.market,
-    positions: state.positions.map((position) => ({ ...position, wage: entry.wage as number })),
+    positions: state.positions.map((position) => ({ ...position, wage: chargeableWage(entry.wage as number) })),
     burdenLines: lines,
     ...legacyBurdenFields(lines),
     rateStatus: verified ? "verified" : "custom",
@@ -881,9 +908,9 @@ export function withCrewSize(state: DashboardState, headcount: number): Dashboar
   return { ...state, positions, crewProduction: state.crewProduction };
 }
 
-/** Applies one straight-time wage to every position. Headcount and production stay put. */
+/** Applies one labor rate to every position. A rate below $45 is refused. */
 export function withUniformWage(state: DashboardState, wage: number): DashboardState {
-  if (!Number.isFinite(wage)) return state;
+  if (!Number.isFinite(wage) || wage < MIN_LABOR_RATE) return state;
   return { ...state, positions: state.positions.map((position) => ({ ...position, wage })), crewProduction: state.crewProduction };
 }
 
@@ -1270,26 +1297,24 @@ export function buildDashboard(state: DashboardState): DashboardResult {
   const problems = scenarioProblems(state);
   if (problems.length) return blockedResult(state, problems.join(" "));
   const counted = headcountOf(state.positions);
-  const wage = blendedWage(state.positions);
+  const pricedPositions = state.positions.map((position) => ({ ...position, wage: chargeableWage(position.wage) }));
+  const wage = blendedWage(pricedPositions);
   const lines = state.burdenLines?.length ? state.burdenLines : defaultBurdenLines();
   const regional = 1;
-  const tax = { annualHours: num(state.annualHours), ytdWages: num(state.ytdWages) };
-  const { percent, hourly, dollars } = crewBurdenSplit(state.positions, lines, tax);
-  const burdenDollars = dollars;
-  const burden = wage > 0 ? burdenDollars / wage : 0;
-  const burdenedHourly = (wage + burdenDollars) * regional;
-  const positionRates = state.positions.map((position) => {
-    const priced = burdenForWage(lines, position.wage, regional, tax);
-    return {
-      id: position.id,
-      role: position.role,
-      headcount: Math.max(0, num(position.headcount)),
-      wage: num(position.wage),
-      burdenDollars: priced.burdenDollars,
-      burdenPercent: priced.burdenPercent,
-      burdenedRate: priced.burdenedRate,
-    };
-  });
+  const percent = 0;
+  const hourly = 0;
+  const burdenDollars = 0;
+  const burden = 0;
+  const burdenedHourly = wage;
+  const positionRates = pricedPositions.map((position) => ({
+    id: position.id,
+    role: position.role,
+    headcount: Math.max(0, num(position.headcount)),
+    wage: num(position.wage),
+    burdenDollars: 0,
+    burdenPercent: 0,
+    burdenedRate: num(position.wage),
+  }));
   const perMan = num(state.crewProduction) / counted;
   const model: ModelInputs = {
     burdenedRate: wage * (1 + percent),
@@ -1306,7 +1331,7 @@ export function buildDashboard(state: DashboardState): DashboardResult {
     otHours: Math.max(0, num(state.otHours)),
     otMultiplier: num(state.otMultiplier) || 1.5,
     highOtHours: Math.max(0, num(state.highOtHours)),
-    burdenOnOt: state.burdenOnOt,
+    burdenOnOt: false,
     regional,
     supervisorDay: 0,
     crewSize: Math.max(counted, 1),
@@ -1474,6 +1499,48 @@ function scaleTravel(compensation: TravelCompensation, expenses: number, otherWa
 
 function moneyPlain(value: number) {
   return value.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2, minimumFractionDigits: 2 });
+}
+
+/** Costs already inside the comparison. Empty when the quote and labor rate are the whole price. */
+export function includedCostLabels(state: DashboardState): string[] {
+  const labels: string[] = [];
+  if (num(state.otherOverhead) > 0.0001) labels.push(`In-house overhead ${moneyPlain(state.otherOverhead)}/SQ`);
+  if (num(state.selfSupervision) > 0.0001) labels.push(`Company supervision ${moneyPlain(state.selfSupervision)}/day`);
+  if (num(state.consumables) > 0.0001) labels.push(`Consumables ${moneyPlain(state.consumables)}/SQ`);
+  const equipment = num(state.equipRental) + num(state.equipOwnership) + num(state.equipFuel) + num(state.equipMaintenance);
+  if (equipment > 0.0001) labels.push(`Equipment ${moneyPlain(equipment)}/day`);
+  if (num(state.subSupervision) > 0.0001) labels.push(`Subcontract supervision ${moneyPlain(state.subSupervision)}/day`);
+  return labels;
+}
+
+/**
+ * Old saves have no record of who entered overhead or supervision.
+ * A retired default without that record is kept and named. A marked entry, or any other amount, is left alone.
+ */
+export function unconfirmedRetiredCosts(state: DashboardState) {
+  return {
+    overhead: state.overheadEntry !== "entered" && Math.abs(num(state.otherOverhead) - RETIRED_OVERHEAD_PER_SQ) < 0.001,
+    supervision: state.subSupervisionEntry !== "entered" && Math.abs(num(state.subSupervision) - RETIRED_SUB_SUPERVISION_PER_DAY) < 0.001,
+  };
+}
+
+/** Keep the dollars and record that a person chose to keep them. */
+export function keepRetiredCosts(state: DashboardState): DashboardState {
+  const retired = unconfirmedRetiredCosts(state);
+  return {
+    ...state,
+    overheadEntry: retired.overhead ? "entered" : state.overheadEntry,
+    subSupervisionEntry: retired.supervision ? "entered" : state.subSupervisionEntry,
+  };
+}
+
+/** Remove only unconfirmed retired defaults. Every other amount stays. */
+export function removeRetiredDefaults(state: DashboardState): DashboardState {
+  const retired = unconfirmedRetiredCosts(state);
+  let next = state;
+  if (retired.overhead) next = { ...next, otherOverhead: 0 };
+  if (retired.supervision) next = editSubAmount(next, "sub-supervision", "day", "subSupervision", 0);
+  return next;
 }
 
 export type ProjectOverrides = {
@@ -1872,6 +1939,8 @@ export type CrewSizeCard = {
   ranked: boolean;
   selfPerSq: number;
   selfDay: number;
+  /** In-house labor for the open project quantity. Not a per-square figure. */
+  projectTotal: number;
   burdenedRate: number;
   laborHoursPerSq: number;
   delta: number;
@@ -1974,14 +2043,6 @@ export function productivityComparison(currentPerWorker: number, alternativePerW
   return `Current productivity is ${currentText} SQ per worker per day. This crew requires ${nextText} SQ per worker per day. ${higher ? "Requires" : "Uses"} ${Math.abs(change).toFixed(1)}% ${higher ? "higher" : "lower"} productivity per worker.`;
 }
 
-function closestPreset(presets: CrewTemplate[], heads: number, direction: "smaller" | "larger") {
-  const ranked = presets
-    .map((preset) => ({ preset, heads: headcountOf(preset.positions) }))
-    .filter((item) => (direction === "smaller" ? item.heads < heads && item.heads >= 1 : item.heads > heads))
-    .sort((left, right) => (direction === "smaller" ? right.heads - left.heads : left.heads - right.heads));
-  return ranked[0]?.preset ?? null;
-}
-
 function adjustCrew(positions: Position[], delta: number, constraints: CrewConstraints) {
   const next = positions.map((position) => ({ ...position }));
   const ordered = [...next].sort((left, right) => num(right.headcount) - num(left.headcount));
@@ -1999,30 +2060,27 @@ function adjustCrew(positions: Position[], delta: number, constraints: CrewConst
   return sized.length && crewConstraintProblem(sized, constraints, () => false) == null ? sized : null;
 }
 
-function constraintCrew(preset: CrewTemplate | null, constraints: CrewConstraints, isForeman: (position: Position) => boolean) {
-  if (!preset) return null;
-  const positions = preset.positions.map((position) => ({ ...position }));
-  return crewConstraintProblem(positions, constraints, isForeman) ? null : positions;
-}
-
 export function compareCrewSizes(
   state: DashboardState,
   presets: CrewTemplate[],
   assumption: { mode: "same" | "per-worker"; squaresPerWorker: number | null },
 ) {
+  void presets;
   const currentHeads = headcountOf(state.positions);
+  const pricedWages = state.positions.map((position) => ({ ...position, wage: chargeableWage(position.wage) }));
+  const blended = blendedWage(pricedWages);
+  const activeRate = blended >= MIN_LABOR_RATE ? blended : MIN_LABOR_RATE;
+  const atActiveRate = (positions: Position[] | null) => (positions ? positions.map((position) => ({ ...position, wage: activeRate })) : null);
   const constraints: CrewConstraints = {
     minCrew: 1,
     maxCrew: Math.max(1, currentHeads + 1),
     minForemen: 0,
     required: [],
   };
-  const smallerPreset = constraintCrew(closestPreset(presets, currentHeads, "smaller"), constraints, () => false);
-  const largerPreset = constraintCrew(closestPreset(presets, currentHeads, "larger"), constraints, () => false);
-  const smallerCrew = smallerPreset ?? adjustCrew(state.positions, -1, constraints);
-  const largerCrew = largerPreset ?? adjustCrew(state.positions, 1, constraints);
+  const smallerCrew = atActiveRate(adjustCrew(state.positions, -1, constraints));
+  const largerCrew = atActiveRate(adjustCrew(state.positions, 1, constraints));
   const options: Array<{ id: CrewSizeId; title: string; positions: Position[] | null; blocked: string | null }> = [
-    { id: "current", title: "Current crew", positions: state.positions.map((position) => ({ ...position })), blocked: null },
+    { id: "current", title: "Current crew", positions: atActiveRate(state.positions), blocked: null },
     {
       id: "smaller",
       title: "Smaller crew",
@@ -2063,6 +2121,7 @@ export function compareCrewSizes(
       selfPerSq: Number.NaN,
       selfDay: Number.NaN,
       burdenedRate: Number.NaN,
+      projectTotal: Number.NaN,
       laborHoursPerSq: Number.NaN,
       delta: Number.NaN,
       missing: option.blocked ?? "Production assumption required.",
@@ -2076,6 +2135,7 @@ export function compareCrewSizes(
     if (eligibility.status !== "ELIGIBLE") return { ...blank, missing: eligibility.message, eligibility: "NOT ELIGIBLE" };
     const result = buildDashboard({ ...state, positions, crewProduction: production });
     if (!Number.isFinite(result.selfPerSq)) return { ...blank, production: result.crewSquares, missing: result.blocked ?? "This crew cannot be priced." };
+    const project = modelProject({ ...state, positions, crewProduction: result.crewSquares }, num(state.projectQuantity));
     const higherProductivity = option.id !== "current" && perWorker != null && Number.isFinite(baselinePerWorker) && perWorker > baselinePerWorker + 0.001;
     const ranked = option.id === "current" || assumption.mode === "per-worker" || !higherProductivity;
     return {
@@ -2089,6 +2149,7 @@ export function compareCrewSizes(
       selfPerSq: result.selfPerSq,
       selfDay: result.selfDay,
       burdenedRate: result.burdenedRate,
+      projectTotal: project.inHouse.total,
       laborHoursPerSq: result.laborHoursPerSq,
       delta: Number.isFinite(current.selfPerSq) ? result.selfPerSq - current.selfPerSq : Number.NaN,
       missing: ranked ? null : "Not ranked. Higher productivity was not assumed to be achievable.",
@@ -2100,7 +2161,11 @@ export function compareCrewSizes(
         ? "Production assumption: User-entered. The entered squares per worker-day are not a measured productivity gain."
         : "Production assumption: Missing. No benchmark was invented."
       : "Production assumption: Illustrative. Every crew installs the current crew's squares. A larger crew does not produce more.";
-  return { cards, assumption: assumptionText, disclaimer: "A lower modeled cost is not an operational recommendation. A lower cost that needs higher productivity per worker is not ranked." };
+  return {
+    cards,
+    assumption: assumptionText,
+    disclaimer: `Crews are the current crew, one worker fewer, and one worker more. They are priced at the open labor rate of ${moneyPlain(activeRate)} per hour and at ${num(state.projectQuantity).toLocaleString("en-US")} SQ. Template crew sizes and wages are not used. A lower modeled cost is not an operational recommendation. A lower cost that needs higher productivity per worker is not ranked.`,
+  };
 }
 
 export const SENSITIVITY_BANDS = [
@@ -2326,7 +2391,7 @@ export type OptimizedCrew = {
 
 const OPTIMIZER_ASSUMPTIONS = [
   "Adding people does not add squares unless the per-worker model is selected and a rate is entered.",
-  "Payroll burden is the active scenario's burden profile, priced by the existing engine on each wage. Positions do not get a second burden formula.",
+  "The labor rate is the full worker-hour cost. Payroll burden is not added, including on overtime.",
   "Travel, equipment, overtime, supervision pay, and the subcontract price stay on the active scenario.",
   "Saved scenarios are not changed until a configuration is applied to the one on screen.",
 ];
@@ -2342,7 +2407,7 @@ export function optimizerRequestFromState(state: DashboardState): OptimizerReque
     squaresPerWorker: null,
     schedule: state.schedule,
     deployment: state.deployment,
-    hoursPerDay: state.hoursPerDay,
+    hoursPerDay: paidHoursOf(state),
     roles: state.positions.map((position) => ({
       id: position.id,
       role: position.role,
@@ -2394,7 +2459,7 @@ export function optimizeCrews(state: DashboardState, request: OptimizerRequest) 
       id: role.id,
       role: role.role || "Position",
       headcount: headcounts[index] ?? 0,
-      wage: num(role.wage),
+      wage: num(role.wage) > 0 ? chargeableWage(num(role.wage)) : num(role.wage),
       ...(role.classification ? { classification: role.classification } : {}),
       ...(typeof role.countsAsForeman === "boolean" ? { countsAsForeman: role.countsAsForeman } : {}),
       ...(typeof role.countsAsProduction === "boolean" ? { countsAsProduction: role.countsAsProduction } : {}),
@@ -2403,13 +2468,11 @@ export function optimizeCrews(state: DashboardState, request: OptimizerRequest) 
     const supervisors = request.roles.reduce((sum, role, index) => sum + (role.supervisor ? headcounts[index] ?? 0 : 0), 0);
     if (crewEligibility(positions, constraints, () => false).status !== "ELIGIBLE") continue;
     const crewProduction = request.productivity === "per-worker" ? num(request.squaresPerWorker) * headcount : num(request.fixedSquares);
+    const scheduled = withPaidHours({ ...state, schedule: request.schedule, deployment: request.deployment }, num(request.hoursPerDay));
     const result = buildDashboard({
-      ...state,
+      ...scheduled,
       positions,
       crewProduction,
-      schedule: request.schedule,
-      deployment: request.deployment,
-      hoursPerDay: num(request.hoursPerDay),
     });
     if (!Number.isFinite(result.selfPerSq)) continue;
     crews.push({
@@ -2535,7 +2598,7 @@ export function applyRate(state: DashboardState, rate: LibraryRate): DashboardSt
     rateProfileEdited: Boolean(state.rateProfileId),
   };
   if (rate.category === "wage" && (rate.basis === "base" || (rate.basis == null && rate.kind === "actual"))) {
-    next.positions = next.positions.map((position) => ({ ...position, wage: num(rate.value) }));
+    next.positions = next.positions.map((position) => ({ ...position, wage: chargeableWage(rate.value) }));
     return next;
   }
   if (rate.category === "burden") {
@@ -2603,7 +2666,7 @@ export function applyRate(state: DashboardState, rate: LibraryRate): DashboardSt
     ytdWages: num(state.ytdWages),
   });
   const wage = (rate.value - hourly) / Math.max(0.0001, 1 + percent);
-  next.positions = next.positions.map((position) => ({ ...position, wage: Math.max(0, wage) }));
+  next.positions = next.positions.map((position) => ({ ...position, wage: chargeableWage(wage) }));
   return next;
 }
 
@@ -2672,16 +2735,6 @@ export function defaultBurdenProfiles(): BurdenProfile[] {
       status: "assumption",
       lines: defaultBurdenLines(),
     },
-    ...UNION_SCALES.map((scale) => ({
-      id: `profile-${scale.id}`,
-      name: scale.fringe === null ? `${scale.local} wage only` : `${scale.local} fringe package`,
-      market: scale.market,
-      laborClass: "Union",
-      effectiveDate: scale.effective,
-      source: scale.source,
-      status: "published" as const,
-      lines: burdenLinesForFringe(scale.fringe),
-    })),
   ];
 }
 
@@ -2746,6 +2799,9 @@ export function normalizeState(raw: Partial<DashboardState> | null | undefined):
     rateProfileName: typeof raw.rateProfileName === "string" ? raw.rateProfileName : "",
     rateProfileEdited: Boolean(raw.rateProfileEdited),
     subLines: Array.isArray(raw.subLines) ? raw.subLines.map((line, index) => cleanSubLine(line, index)) : null,
+    projectQuantity: raw.projectQuantity == null || !Number.isFinite(Number(raw.projectQuantity)) ? base.projectQuantity : Number(raw.projectQuantity),
+    overheadEntry: raw.overheadEntry === "entered" ? "entered" : undefined,
+    subSupervisionEntry: raw.subSupervisionEntry === "entered" ? "entered" : undefined,
     ytdWages: Math.max(0, num(raw.ytdWages)),
     taxYear: raw.taxYear == null ? base.taxYear : num(raw.taxYear),
     taxJurisdiction: typeof raw.taxJurisdiction === "string" ? raw.taxJurisdiction : "",
@@ -2769,7 +2825,7 @@ function cleanPosition(raw: Partial<Position> | undefined, index: number): Posit
     id: raw?.id || `pos-${index}`,
     role: raw?.role || "Installer",
     headcount: Math.max(0, num(raw?.headcount)),
-    wage: num(raw?.wage),
+    wage: chargeableWage(num(raw?.wage)),
   };
   if (classification) position.classification = classification;
   if (typeof raw?.countsAsForeman === "boolean") position.countsAsForeman = raw.countsAsForeman;

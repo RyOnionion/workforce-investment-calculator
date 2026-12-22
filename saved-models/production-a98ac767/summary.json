@@ -1,0 +1,141 @@
+{
+  "crew": [
+    {
+      "id": "installers",
+      "role": "Installer",
+      "headcount": 8,
+      "wage": 37.75
+    }
+  ],
+  "wage": [
+    37.75
+  ],
+  "burdenOther": 0.4,
+  "schedule": "5x8",
+  "hoursPerDay": 8,
+  "crewProduction": 16,
+  "subRate": 450,
+  "subSupervision": 500,
+  "hiddenCost": 45.7624,
+  "otherOverhead": 1,
+  "perDiem": 50,
+  "burdenedRate": 52.85,
+  "selfPerSq": 212.39999999999998,
+  "subPerSq": 481.25,
+  "selfDay": 3398.3999999999996,
+  "cheaper": "self",
+  "decision": "In-house workforce is $268.85/SQ less expensive.",
+  "breakEven": 7.0429984383133775,
+  "project500": {
+    "inHouse": {
+      "total": 106199.99999999999,
+      "perSq": 212.39999999999998,
+      "productionDays": 31.25,
+      "scheduleDays": 32,
+      "workweeks": 6.25,
+      "paidLaborHours": 2000,
+      "productiveLaborHours": 2000,
+      "crewHours": 250,
+      "lines": [
+        {
+          "id": "wages",
+          "label": "Direct wages",
+          "total": 75500,
+          "perSq": 151,
+          "note": null
+        },
+        {
+          "id": "burden",
+          "label": "Payroll burden",
+          "total": 30199.99999999999,
+          "perSq": 60.39999999999998,
+          "note": null
+        },
+        {
+          "id": "overtime",
+          "label": "Overtime",
+          "total": 0,
+          "perSq": 0,
+          "note": null
+        },
+        {
+          "id": "travel",
+          "label": "Travel",
+          "total": 0,
+          "perSq": 0,
+          "note": null
+        },
+        {
+          "id": "equipment",
+          "label": "Equipment",
+          "total": 0,
+          "perSq": 0,
+          "note": null
+        },
+        {
+          "id": "supervision",
+          "label": "Supervision",
+          "total": 0,
+          "perSq": 0,
+          "note": null
+        },
+        {
+          "id": "other",
+          "label": "Other costs",
+          "total": 500,
+          "perSq": 1,
+          "note": null
+        }
+      ]
+    },
+    "subcontract": {
+      "total": 240625,
+      "perSq": 481.25,
+      "productionDays": 31.25,
+      "scheduleDays": 32,
+      "workweeks": 6.25,
+      "paidLaborHours": null,
+      "productiveLaborHours": null,
+      "crewHours": null,
+      "lines": [
+        {
+          "id": "labor",
+          "label": "Contract labor",
+          "total": 225000,
+          "perSq": 450,
+          "note": null
+        },
+        {
+          "id": "supervision",
+          "label": "Retained supervision",
+          "total": 15625,
+          "perSq": 31.25,
+          "note": null
+        },
+        {
+          "id": "equipment",
+          "label": "Equipment",
+          "total": 0,
+          "perSq": 0,
+          "note": null
+        },
+        {
+          "id": "exclusions",
+          "label": "Exclusions",
+          "total": 0,
+          "perSq": 0,
+          "note": "Not applied."
+        },
+        {
+          "id": "other",
+          "label": "Other costs",
+          "total": 0,
+          "perSq": 0,
+          "note": null
+        }
+      ]
+    },
+    "difference": 134425,
+    "lower": "self"
+  }
+}

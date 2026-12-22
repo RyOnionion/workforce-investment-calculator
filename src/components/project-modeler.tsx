@@ -4,12 +4,20 @@ import {
   blendedWage,
   buildDashboard,
   headcountOf,
+  includedCostLabels,
   modelProject,
+  MIN_LABOR_RATE,
+  normalizeState,
   paidHoursOf,
+  projectSizeFromField,
+  projectSizeFromSlider,
+  PROJECT_SIZE_MAX,
+  PROJECT_SIZE_MIN,
+  PROJECT_SIZE_STEP,
   scheduleSummary,
+  unconfirmedRetiredCosts,
   type DashboardState,
   type ProjectModel,
-  type ProjectOverrides,
 } from "@/lib/dashboard-model";
 
 const PRESETS = [250, 500, 1000];
@@ -47,20 +55,17 @@ function loadProjects(): SavedProject[] {
   }
 }
 
-export function ProjectModeler({ state, onClose, onAdvanced }: { state: DashboardState; onClose: () => void; onAdvanced: () => void }) {
-  const [quantity, setQuantity] = useState(500);
-  const [overrides, setOverrides] = useState<ProjectOverrides>({});
-  const [snapshot, setSnapshot] = useState<DashboardState | null>(null);
+export function ProjectModeler({ state, onState, onClose, onAdvanced }: { state: DashboardState; onState: (state: DashboardState) => void; onClose: () => void; onAdvanced: () => void }) {
   const [saved, setSaved] = useState<SavedProject[]>([]);
   const [name, setName] = useState("Project 1");
-  const base = snapshot ?? state;
-  const resolved = useMemo(() => applyProjectOverrides(base, overrides), [base, overrides]);
-  const model = useMemo(() => modelProject(resolved, quantity), [resolved, quantity]);
-  const live = useMemo(() => buildDashboard(resolved), [resolved]);
+  const [rateNote, setRateNote] = useState("");
+  const quantity = state.projectQuantity;
+  const model = useMemo(() => modelProject(state, quantity), [state, quantity]);
+  const live = useMemo(() => buildDashboard(state), [state]);
   const comparisons = useMemo(() => {
     const amounts = PRESETS.includes(quantity) ? PRESETS : [...PRESETS, quantity];
-    return amounts.map((amount) => ({ amount, model: modelProject(resolved, amount) }));
-  }, [resolved, quantity]);
+    return amounts.map((amount) => ({ amount, model: modelProject(state, amount) }));
+  }, [state, quantity]);
 
   useEffect(() => {
     setSaved(loadProjects());
@@ -71,28 +76,30 @@ export function ProjectModeler({ state, onClose, onAdvanced }: { state: Dashboar
     localStorage.setItem("workforce-iq-projects", JSON.stringify(next));
   };
 
+  const setQuantity = (projectQuantity: number) => onState({ ...state, projectQuantity });
+
   const save = () => {
     const project: SavedProject = {
       id: `prj-${Math.random().toString(36).slice(2, 8)}`,
       name: name.trim() || "Untitled project",
       savedAt: new Date().toISOString(),
       quantity,
-      state: structuredClone(resolved),
+      state: structuredClone(state),
     };
     store([project, ...saved]);
-    setSnapshot(structuredClone(resolved));
-    setOverrides({});
     setName(project.name);
   };
 
   const lowerLabel = model.lower === "self" ? "In-house workforce" : model.lower === "sub" ? "Subcontract" : model.lower === "tie" ? "Same cost" : "Not calculated";
+  const inclusions = includedCostLabels(state);
+  const retired = unconfirmedRetiredCosts(state);
 
   return (
     <section className="mx-auto max-w-[1240px] px-4 py-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold">Project Cost Modeler</h2>
-          <p className="mt-1 max-w-2xl text-sm text-muted">Price a roof quantity from the open scenario. Crew, burden, schedule, and subcontract rates stay in the rate model. This screen does not change saved rate profiles.</p>
+          <p className="mt-1 max-w-2xl text-sm text-muted">This is the same scenario as the labor screen. A change here changes that comparison. Saved copies stay put until you open one.</p>
         </div>
         <button type="button" onClick={onClose} className="min-h-11 rounded-lg border border-line bg-surface px-3 text-sm font-medium">Back to rate model</button>
       </div>
@@ -111,15 +118,29 @@ export function ProjectModeler({ state, onClose, onAdvanced }: { state: Dashboar
               aria-label="Custom project quantity"
               type="number"
               inputMode="decimal"
+              min={PROJECT_SIZE_MIN}
               step={1}
               value={Number.isFinite(quantity) ? quantity : ""}
-              onChange={(event) => setQuantity(event.target.value === "" ? Number.NaN : event.target.valueAsNumber)}
+              onChange={(event) => {
+                const next = projectSizeFromField(event.target.value === "" ? Number.NaN : event.target.valueAsNumber);
+                if (next != null) setQuantity(next);
+              }}
               className="min-h-11 w-full bg-transparent px-3 text-sm outline-none"
             />
             <span className="pr-3 text-xs text-muted">SQ</span>
           </span>
         </label>
       </div>
+      <input
+        aria-label="Project size"
+        type="range"
+        min={quantity >= PROJECT_SIZE_STEP && quantity <= PROJECT_SIZE_MAX && quantity % PROJECT_SIZE_STEP === 0 ? PROJECT_SIZE_STEP : PROJECT_SIZE_MIN}
+        max={PROJECT_SIZE_MAX}
+        step={quantity >= PROJECT_SIZE_STEP && quantity <= PROJECT_SIZE_MAX && quantity % PROJECT_SIZE_STEP === 0 ? PROJECT_SIZE_STEP : 1}
+        value={Math.min(PROJECT_SIZE_MAX, Math.max(PROJECT_SIZE_MIN, Number.isFinite(quantity) ? quantity : 500))}
+        onChange={(event) => setQuantity(projectSizeFromSlider(Number(event.target.value)))}
+        className="mt-3 h-12 w-full accent-[var(--color-good)]"
+      />
 
       {model.blocked ? <p className="mt-4 text-sm font-medium text-bad">{model.blocked}</p> : null}
       {model.warnings.map((warning) => (
@@ -132,6 +153,16 @@ export function ProjectModeler({ state, onClose, onAdvanced }: { state: Dashboar
         <Kpi label="Total cost difference" value={Number.isFinite(model.difference) ? money(Math.abs(model.difference)) : "—"} tone={model.lower === "tie" || model.lower == null ? "ink" : "good"} />
         <Kpi label="Lower-cost strategy" value={lowerLabel} tone={model.lower === "tie" || model.lower == null ? "ink" : "good"} />
       </div>
+      {inclusions.length ? <p className="mt-3 text-sm">The lower-cost strategy uses the totals above, including {inclusions.join("; ")}.</p> : null}
+      {retired.overhead || retired.supervision ? (
+        <p className="mt-2 text-sm">
+          {retired.overhead ? "Overhead of $1.00/SQ" : ""}
+          {retired.overhead && retired.supervision ? " and " : ""}
+          {retired.supervision ? "subcontract supervision of $500.00/day" : ""}
+          {" "}
+          {retired.overhead && retired.supervision ? "are" : "is"} retained from an older default and included in the strategy above. Nothing was deleted. Confirm on the project comparison before removing {retired.overhead && retired.supervision ? "them" : "it"}.
+        </p>
+      ) : null}
       {model.lower != null && model.shorter != null && model.lower !== "tie" && model.shorter !== "tie" && model.lower !== model.shorter ? (
         <p className="mt-3 text-sm">Lower cost and shorter duration are not the same here. {model.lower === "self" ? "In-house costs less." : "Subcontract costs less."} {model.shorter === "self" ? "In-house finishes sooner." : "Subcontract finishes sooner."}</p>
       ) : null}
@@ -190,19 +221,26 @@ export function ProjectModeler({ state, onClose, onAdvanced }: { state: Dashboar
       </details>
 
       <div className="mt-4 rounded-xl border border-line bg-surface p-4 shadow-sm">
-        <h3 className="font-bold">Project adjustments</h3>
-        <p className="mt-1 text-sm text-muted">These change this project only. Paid hours do not add squares. Subcontract production stays at {Number.isFinite(model.subcontractProduction) ? `${model.subcontractProduction.toLocaleString("en-US")} SQ/day` : "its own rate"}.</p>
+        <h3 className="font-bold">Same scenario</h3>
+        <p className="mt-1 text-sm text-muted">These change the open scenario, including the labor screen. Paid hours do not add squares. Subcontract production stays at {Number.isFinite(model.subcontractProduction) ? `${model.subcontractProduction.toLocaleString("en-US")} SQ/day` : "its own rate"}.</p>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <Field label="Crew size" suffix="workers" value={headcountOf(resolved.positions)} step={1} onChange={(crewSize) => setOverrides((current) => ({ ...current, crewSize }))} />
-          <Field label="Blended hourly wage" suffix="$/hr" value={blendedWage(resolved.positions)} step={0.25} onChange={(wage) => setOverrides((current) => ({ ...current, wage }))} />
-          <Field label="Paid hours per day" suffix="hr" value={paidHoursOf(resolved)} step={0.5} onChange={(paidHours) => setOverrides((current) => ({ ...current, paidHours }))} />
-          <Field label="Crew production" suffix="SQ/day" value={resolved.crewProduction} step={0.5} onChange={(crewProduction) => setOverrides((current) => ({ ...current, crewProduction }))} />
-          <Field label="Subcontract rate" suffix="$/SQ" value={resolved.subRate} step={1} onChange={(subRate) => setOverrides((current) => ({ ...current, subRate }))} />
+          <Field label="Crew size" suffix="workers" value={headcountOf(state.positions)} step={1} onChange={(crewSize) => onState(applyProjectOverrides(state, { crewSize }))} />
+          <Field label="Labor rate" suffix="$/hr" value={Number.isFinite(live.burdenedRate) ? live.burdenedRate : blendedWage(state.positions)} step={0.25} onChange={(wage) => {
+            if (!Number.isFinite(wage) || wage < MIN_LABOR_RATE) {
+              setRateNote("Labor rate cannot be below $45.00. The entered rate was not changed.");
+              return;
+            }
+            setRateNote("");
+            onState(applyProjectOverrides(state, { wage }));
+          }} />
+          {rateNote ? <p className="text-xs font-medium text-bad sm:col-span-2 lg:col-span-5">{rateNote}</p> : null}
+          <Field label="Paid hours per day" suffix="hr" value={paidHoursOf(state)} step={0.5} onChange={(paidHours) => onState(applyProjectOverrides(state, { paidHours }))} />
+          <Field label="Crew production" suffix="SQ/day" value={state.crewProduction} step={0.5} onChange={(crewProduction) => onState(applyProjectOverrides(state, { crewProduction }))} />
+          <Field label="Subcontract rate" suffix="$/SQ" value={state.subRate} step={1} onChange={(subRate) => onState(applyProjectOverrides(state, { subRate }))} />
         </div>
-        <p className="mt-3 text-xs text-muted">{scheduleSummary(resolved)} Burdened rate {Number.isFinite(live.burdenedRate) ? `${money(live.burdenedRate)}/hr` : "—"}. {snapshot ? "Viewing a saved project. The open rate scenario was not changed." : "Reading the open rate scenario."}</p>
+        <p className="mt-3 text-xs text-muted">{scheduleSummary(state)} Labor rate {Number.isFinite(live.burdenedRate) ? `${money(live.burdenedRate)}/hr` : "—"}.</p>
         <div className="mt-3 flex flex-wrap gap-2">
-          <button type="button" onClick={() => { setSnapshot(null); setOverrides({}); }} className="min-h-11 rounded-lg border border-line px-3 text-sm font-semibold">Use open scenario</button>
-          <button type="button" onClick={onAdvanced} className="min-h-11 rounded-lg border border-line px-3 text-sm font-semibold">Edit burden and travel</button>
+          <button type="button" onClick={onAdvanced} className="min-h-11 rounded-lg border border-line px-3 text-sm font-semibold">Advanced modeling</button>
         </div>
       </div>
 
@@ -222,7 +260,7 @@ export function ProjectModeler({ state, onClose, onAdvanced }: { state: Dashboar
                 <p className="text-sm text-muted">{project.quantity.toLocaleString("en-US")} SQ · {priced.lower === "self" ? "In-house lower" : priced.lower === "sub" ? "Subcontract lower" : "Not compared"}</p>
                 <p className="mt-2 text-sm tabular-nums">{money(priced.inHouse.total)} in-house · {money(priced.subcontract.total)} subcontract</p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button type="button" onClick={() => { setSnapshot(structuredClone(project.state)); setQuantity(project.quantity); setOverrides({}); setName(`${project.name} copy`); }} className="min-h-11 rounded-lg border border-line px-3 text-sm font-semibold">Open</button>
+                  <button type="button" onClick={() => { onState(normalizeState({ ...structuredClone(project.state), projectQuantity: project.quantity })); setName(`${project.name} copy`); }} className="min-h-11 rounded-lg border border-line px-3 text-sm font-semibold">Open</button>
                   <button
                     type="button"
                     onClick={() => {
@@ -292,7 +330,7 @@ function Breakdown({ title, lines, total, perSq }: { title: string; lines: Proje
           </tr>
         </thead>
         <tbody>
-          {lines.map((line) => (
+          {lines.filter((line) => !(line.id === "burden" && Math.abs(line.total) < 0.005)).map((line) => (
             <tr key={line.id} className="border-t border-line">
               <th className="py-2 text-left font-medium">{line.label}{line.note ? <span className="mt-0.5 block text-xs font-normal text-muted">{line.note}</span> : null}</th>
               <td className="py-2 text-right tabular-nums">{money(line.total)}</td>

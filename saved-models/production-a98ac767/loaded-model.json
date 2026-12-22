@@ -1,0 +1,1149 @@
+{
+  "capturedAt": "2026-12-22T19:40:00Z",
+  "source": {
+    "liveUrl": "https://workforce.roofiq.dev",
+    "vercelProject": "workforce-investment-calculator",
+    "projectId": "prj_nMgu6bzpeLsubsjI8M88cz4WtVGh",
+    "deploymentId": "dpl_HeXjggQ2QK7DbxRQpr3c4LEq8e2F",
+    "deploymentUrl": "https://workforce-investment-calculator-49fto0t69-ryonionions-projects.vercel.app",
+    "git": "https://github.com/RyOnionion/workforce-investment-calculator",
+    "commit": "a98ac7672ebce8f4e4d966cf239664efbcf495b8",
+    "commitMessage": "Start the screen with the labor formula.",
+    "note": "This is the model baked into the production bundle. Saved scenarios, crews, and rate edits live in each browser's localStorage and are not stored on Vercel."
+  },
+  "constants": {
+    "QUICK_BURDEN": 0.4,
+    "wageConstantInSource": 37.75,
+    "burdenedConstantInSource": 44.5
+  },
+  "loadedDefaults": {
+    "market": "All markets",
+    "laborClass": "Open Shop",
+    "workType": "TPO",
+    "schedule": "5x8",
+    "hoursPerDay": 8,
+    "positions": [
+      {
+        "id": "installers",
+        "role": "Installer",
+        "headcount": 8,
+        "wage": 37.75
+      }
+    ],
+    "minForemen": 1,
+    "minForemenConfirmed": false,
+    "burdenLines": [
+      {
+        "id": "tax-ss",
+        "group": "tax",
+        "label": "Social Security",
+        "basis": "percent",
+        "percent": 0,
+        "hourly": 0,
+        "excluded": false,
+        "wageBase": null,
+        "wageBaseSource": ""
+      },
+      {
+        "id": "tax-med",
+        "group": "tax",
+        "label": "Medicare",
+        "basis": "percent",
+        "percent": 0,
+        "hourly": 0,
+        "excluded": false,
+        "wageBase": null,
+        "wageBaseSource": ""
+      },
+      {
+        "id": "tax-futa",
+        "group": "tax",
+        "label": "Federal unemployment",
+        "basis": "percent",
+        "percent": 0,
+        "hourly": 0,
+        "excluded": false,
+        "wageBase": null,
+        "wageBaseSource": ""
+      },
+      {
+        "id": "tax-suta",
+        "group": "tax",
+        "label": "State unemployment",
+        "basis": "percent",
+        "percent": 0,
+        "hourly": 0,
+        "excluded": false,
+        "wageBase": null,
+        "wageBaseSource": ""
+      },
+      {
+        "id": "comp",
+        "group": "comp",
+        "label": "Workers' compensation",
+        "basis": "percent",
+        "percent": 0,
+        "hourly": 0,
+        "excluded": false,
+        "wageBase": null,
+        "wageBaseSource": ""
+      },
+      {
+        "id": "benefits-health",
+        "group": "benefits",
+        "label": "Health and welfare",
+        "basis": "hourly",
+        "percent": 0,
+        "hourly": 0,
+        "excluded": false,
+        "wageBase": null,
+        "wageBaseSource": ""
+      },
+      {
+        "id": "benefits-retirement",
+        "group": "benefits",
+        "label": "Retirement",
+        "basis": "percent",
+        "percent": 0,
+        "hourly": 0,
+        "excluded": false,
+        "wageBase": null,
+        "wageBaseSource": ""
+      },
+      {
+        "id": "pto",
+        "group": "pto",
+        "label": "Paid time off",
+        "basis": "percent",
+        "percent": 0,
+        "hourly": 0,
+        "excluded": false,
+        "wageBase": null,
+        "wageBaseSource": ""
+      },
+      {
+        "id": "other",
+        "group": "other",
+        "label": "Other employment cost",
+        "basis": "percent",
+        "percent": 0.4,
+        "hourly": 0,
+        "excluded": false,
+        "wageBase": null,
+        "wageBaseSource": ""
+      }
+    ],
+    "burdenTax": 0,
+    "burdenComp": 0,
+    "burdenBenefits": 0,
+    "burdenOther": 0.4,
+    "regional": 1,
+    "crewProduction": 16,
+    "subcontractProduction": 16,
+    "subcontractProductionSource": "illustrative",
+    "efficiencyPercent": 100,
+    "productiveHours": null,
+    "holdCrewCost": true,
+    "subRate": 450,
+    "deployment": "local",
+    "hybridShare": 0.5,
+    "selfSupervision": 0,
+    "subSupervision": 500,
+    "includeExclusions": false,
+    "hiddenCost": 45.7624,
+    "subMobilization": 0,
+    "subEquipment": 0,
+    "subOversight": 0,
+    "subContingency": 0,
+    "subLines": null,
+    "lodging": 0,
+    "perDiem": 50,
+    "mileage": 0,
+    "vehicles": 0,
+    "paidTravelHours": 0,
+    "mobilization": 0,
+    "equipRental": 0,
+    "equipOwnership": 0,
+    "equipFuel": 0,
+    "equipMaintenance": 0,
+    "consumables": 0,
+    "otherOverhead": 1,
+    "ot": "base",
+    "otHours": 2,
+    "highOtHours": 4,
+    "otMultiplier": 1.5,
+    "burdenOnOt": true,
+    "rateStatus": "assumption",
+    "rateProfileId": null,
+    "rateProfileName": "",
+    "rateProfileEdited": false,
+    "travelPay": "regular",
+    "travelClass": "between",
+    "driverCount": 0,
+    "driverHours": 0,
+    "driverPayPercent": 1,
+    "passengerCount": 0,
+    "passengerHours": 0,
+    "passengerPayPercent": 0.5,
+    "passengerOutsideNormalHours": false,
+    "normalCommuteHours": 0,
+    "minimumWage": null,
+    "weeklyOtAfter": 40,
+    "dailyOtAfter": null,
+    "daysPerWeek": null,
+    "travelJurisdiction": "",
+    "annualHours": 2080,
+    "ytdWages": 0,
+    "taxYear": 2026,
+    "taxJurisdiction": "",
+    "manualUnion": {
+      "wage": null,
+      "benefit": null,
+      "source": "",
+      "effectiveDate": "",
+      "laborClass": "Union",
+      "jurisdiction": ""
+    }
+  },
+  "unionScales": [
+    {
+      "id": "chicago-local-11",
+      "market": "Chicago",
+      "local": "Roofers Local 11",
+      "wage": 53.75,
+      "fringe": 33.17,
+      "effective": "2026-06-01",
+      "source": "CISCO 2026 Wage and Benefit Update, Roofers & Waterproofers Local 11, June 1–November 30, 2026. Journeyman $53.75, fringes $33.17, package $86.92.",
+      "note": "Local commercial scale. Foreman premium is not included."
+    },
+    {
+      "id": "denver-local-58",
+      "market": "Denver",
+      "local": "Roofers Local 58",
+      "wage": 33.05,
+      "fringe": 6.43,
+      "effective": "2026-01-01",
+      "source": "Davis-Bacon ROOF0058-001 on Colorado building determination CO20260001 rev. 4: $33.05 plus $6.43 fringe. Denver’s own building line is a 2013 survey at $16.56 with no fringe, so this is the higher current roofers-union scale for Colorado.",
+      "note": "Colorado union scale, not the stale Denver survey rate."
+    },
+    {
+      "id": "dallas-local-123",
+      "market": "Dallas",
+      "local": "Roofers Local 123",
+      "wage": 29.71,
+      "fringe": null,
+      "effective": "2025-04-24",
+      "source": "United Union of Roofers, Waterproofers & Allied Workers, April 24, 2025: journeyman $29.71 for Houston, San Antonio, and Dallas. Health insurance and pension are named, but no fringe dollars were published.",
+      "note": "Base wage only. A later maintenance-tech posting at $33.07 was not used."
+    }
+  ],
+  "library": [
+    {
+      "id": "est-burdened",
+      "name": "Straight-time burdened rate",
+      "value": 44.5,
+      "unit": "$/worker-hour",
+      "market": "Custom",
+      "laborClass": "Open Shop",
+      "workType": "TPO",
+      "effectiveDate": "2026-01-01",
+      "source": "Existing model default. Not a verified company cost.",
+      "status": "assumption",
+      "kind": "estimating",
+      "category": "wage",
+      "familyId": "est-burdened",
+      "version": 1,
+      "basis": "burdened"
+    },
+    {
+      "id": "prod-crew",
+      "name": "Crew production",
+      "value": 16,
+      "unit": "SQ/day",
+      "market": "Custom",
+      "laborClass": "Open Shop",
+      "workType": "TPO",
+      "effectiveDate": "2026-01-01",
+      "source": "Existing model default, 2 SQ per installer.",
+      "status": "assumption",
+      "kind": "production",
+      "category": "production",
+      "familyId": "prod-crew",
+      "version": 1
+    },
+    {
+      "id": "est-sub",
+      "name": "Subcontract midpoint",
+      "value": 450,
+      "unit": "$/SQ",
+      "market": "Custom",
+      "laborClass": "Open Shop",
+      "workType": "TPO",
+      "effectiveDate": "2026-01-01",
+      "source": "Midpoint of the $400–$500 quote band. Not a verified company cost.",
+      "status": "assumption",
+      "kind": "estimating",
+      "category": "subcontract",
+      "familyId": "est-sub",
+      "version": 1
+    },
+    {
+      "id": "union-chicago-local-11",
+      "name": "Roofers Local 11 journeyman",
+      "value": 53.75,
+      "unit": "$/worker-hour",
+      "market": "Chicago",
+      "laborClass": "Union",
+      "workType": "TPO",
+      "effectiveDate": "2026-06-01",
+      "source": "CISCO 2026 Wage and Benefit Update, Roofers & Waterproofers Local 11, June 1–November 30, 2026. Journeyman $53.75, fringes $33.17, package $86.92.",
+      "status": "published",
+      "kind": "actual",
+      "category": "wage",
+      "familyId": "union-chicago-local-11",
+      "version": 1,
+      "basis": "base"
+    },
+    {
+      "id": "union-denver-local-58",
+      "name": "Roofers Local 58 journeyman",
+      "value": 33.05,
+      "unit": "$/worker-hour",
+      "market": "Denver",
+      "laborClass": "Union",
+      "workType": "TPO",
+      "effectiveDate": "2026-01-01",
+      "source": "Davis-Bacon ROOF0058-001 on Colorado building determination CO20260001 rev. 4: $33.05 plus $6.43 fringe. Denver’s own building line is a 2013 survey at $16.56 with no fringe, so this is the higher current roofers-union scale for Colorado.",
+      "status": "published",
+      "kind": "actual",
+      "category": "wage",
+      "familyId": "union-denver-local-58",
+      "version": 1,
+      "basis": "base"
+    },
+    {
+      "id": "union-dallas-local-123",
+      "name": "Roofers Local 123 journeyman",
+      "value": 29.71,
+      "unit": "$/worker-hour",
+      "market": "Dallas",
+      "laborClass": "Union",
+      "workType": "TPO",
+      "effectiveDate": "2025-04-24",
+      "source": "United Union of Roofers, Waterproofers & Allied Workers, April 24, 2025: journeyman $29.71 for Houston, San Antonio, and Dallas. Health insurance and pension are named, but no fringe dollars were published.",
+      "status": "published",
+      "kind": "actual",
+      "category": "wage",
+      "familyId": "union-dallas-local-123",
+      "version": 1,
+      "basis": "base"
+    }
+  ],
+  "burdenProfiles": [
+    {
+      "id": "profile-open-baseline",
+      "name": "Open-shop baseline",
+      "market": "All markets",
+      "laborClass": "Open Shop",
+      "effectiveDate": "2026-01-01",
+      "source": "Existing model default. The full amount sits in Other employment cost. It is not a verified split of taxes, compensation, or benefits.",
+      "status": "assumption",
+      "lines": [
+        {
+          "id": "tax-ss",
+          "group": "tax",
+          "label": "Social Security",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "tax-med",
+          "group": "tax",
+          "label": "Medicare",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "tax-futa",
+          "group": "tax",
+          "label": "Federal unemployment",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "tax-suta",
+          "group": "tax",
+          "label": "State unemployment",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "comp",
+          "group": "comp",
+          "label": "Workers' compensation",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "benefits-health",
+          "group": "benefits",
+          "label": "Health and welfare",
+          "basis": "hourly",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "benefits-retirement",
+          "group": "benefits",
+          "label": "Retirement",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "pto",
+          "group": "pto",
+          "label": "Paid time off",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "other",
+          "group": "other",
+          "label": "Other employment cost",
+          "basis": "percent",
+          "percent": 0.4,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        }
+      ]
+    },
+    {
+      "id": "profile-chicago-local-11",
+      "name": "Roofers Local 11 fringe package",
+      "market": "Chicago",
+      "laborClass": "Union",
+      "effectiveDate": "2026-06-01",
+      "source": "CISCO 2026 Wage and Benefit Update, Roofers & Waterproofers Local 11, June 1–November 30, 2026. Journeyman $53.75, fringes $33.17, package $86.92.",
+      "status": "published",
+      "lines": [
+        {
+          "id": "tax-ss",
+          "group": "tax",
+          "label": "Social Security",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "tax-med",
+          "group": "tax",
+          "label": "Medicare",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "tax-futa",
+          "group": "tax",
+          "label": "Federal unemployment",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "tax-suta",
+          "group": "tax",
+          "label": "State unemployment",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "comp",
+          "group": "comp",
+          "label": "Workers' compensation",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "benefits-health",
+          "group": "benefits",
+          "label": "Published fringe package",
+          "basis": "hourly",
+          "percent": 0,
+          "hourly": 33.17,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "benefits-retirement",
+          "group": "benefits",
+          "label": "Retirement",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "pto",
+          "group": "pto",
+          "label": "Paid time off",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "other",
+          "group": "other",
+          "label": "Other employment cost",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        }
+      ]
+    },
+    {
+      "id": "profile-denver-local-58",
+      "name": "Roofers Local 58 fringe package",
+      "market": "Denver",
+      "laborClass": "Union",
+      "effectiveDate": "2026-01-01",
+      "source": "Davis-Bacon ROOF0058-001 on Colorado building determination CO20260001 rev. 4: $33.05 plus $6.43 fringe. Denver’s own building line is a 2013 survey at $16.56 with no fringe, so this is the higher current roofers-union scale for Colorado.",
+      "status": "published",
+      "lines": [
+        {
+          "id": "tax-ss",
+          "group": "tax",
+          "label": "Social Security",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "tax-med",
+          "group": "tax",
+          "label": "Medicare",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "tax-futa",
+          "group": "tax",
+          "label": "Federal unemployment",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "tax-suta",
+          "group": "tax",
+          "label": "State unemployment",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "comp",
+          "group": "comp",
+          "label": "Workers' compensation",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "benefits-health",
+          "group": "benefits",
+          "label": "Published fringe package",
+          "basis": "hourly",
+          "percent": 0,
+          "hourly": 6.43,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "benefits-retirement",
+          "group": "benefits",
+          "label": "Retirement",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "pto",
+          "group": "pto",
+          "label": "Paid time off",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "other",
+          "group": "other",
+          "label": "Other employment cost",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        }
+      ]
+    },
+    {
+      "id": "profile-dallas-local-123",
+      "name": "Roofers Local 123 wage only",
+      "market": "Dallas",
+      "laborClass": "Union",
+      "effectiveDate": "2025-04-24",
+      "source": "United Union of Roofers, Waterproofers & Allied Workers, April 24, 2025: journeyman $29.71 for Houston, San Antonio, and Dallas. Health insurance and pension are named, but no fringe dollars were published.",
+      "status": "published",
+      "lines": [
+        {
+          "id": "tax-ss",
+          "group": "tax",
+          "label": "Social Security",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "tax-med",
+          "group": "tax",
+          "label": "Medicare",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "tax-futa",
+          "group": "tax",
+          "label": "Federal unemployment",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "tax-suta",
+          "group": "tax",
+          "label": "State unemployment",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "comp",
+          "group": "comp",
+          "label": "Workers' compensation",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "benefits-health",
+          "group": "benefits",
+          "label": "Health and welfare",
+          "basis": "hourly",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "benefits-retirement",
+          "group": "benefits",
+          "label": "Retirement",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "pto",
+          "group": "pto",
+          "label": "Paid time off",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        },
+        {
+          "id": "other",
+          "group": "other",
+          "label": "Other employment cost",
+          "basis": "percent",
+          "percent": 0,
+          "hourly": 0,
+          "excluded": false,
+          "wageBase": null,
+          "wageBaseSource": ""
+        }
+      ]
+    }
+  ],
+  "crews": [
+    {
+      "id": "crew-8",
+      "name": "8-person crew",
+      "positions": [
+        {
+          "id": "installers",
+          "role": "Installer",
+          "headcount": 8,
+          "wage": 37.75
+        }
+      ],
+      "locked": true
+    }
+  ],
+  "dashboardAtDefaults": {
+    "headcount": 8,
+    "blendedWage": 37.75,
+    "burden": 0.4,
+    "burdenDollars": 15.100000000000001,
+    "burdenedRate": 52.85,
+    "positionRates": [
+      {
+        "id": "installers",
+        "role": "Installer",
+        "headcount": 8,
+        "wage": 37.75,
+        "burdenDollars": 15.100000000000001,
+        "burdenPercent": 0.4,
+        "burdenedRate": 52.85
+      }
+    ],
+    "burdenWarnings": [],
+    "selfPerSq": 212.39999999999998,
+    "subPerSq": 481.25,
+    "advantage": 268.85,
+    "cheaper": "self",
+    "decision": "In-house workforce is $268.85/SQ less expensive.",
+    "crewSquares": 16,
+    "straightCrewSquares": 16,
+    "subcontractSquares": 16,
+    "breakEven": 7.0429984383133775,
+    "aboveBreakEven": true,
+    "productionGap": 8.957001561686623,
+    "selfDay": 3398.3999999999996,
+    "subContractDay": 7200,
+    "subRetainedDay": 500,
+    "subExcludedDay": 0,
+    "subDay": 7700,
+    "statusLabel": "Estimating assumption",
+    "exclusionsApplied": false,
+    "blocked": null,
+    "travel": {
+      "driverWages": 0,
+      "passengerWages": 0,
+      "overtimePremium": 0,
+      "payrollBurden": 0,
+      "driverHours": 0,
+      "passengerHours": 0,
+      "warnings": [],
+      "active": false
+    },
+    "laborCostPerHour": 52.849999999999994,
+    "laborHoursPerSq": 4,
+    "paidHours": 8,
+    "productionNote": "Production stays at the entered squares. Overtime does not change it.",
+    "subProductionNote": null,
+    "subQuote": 450,
+    "subRetained": 31.25,
+    "subExcluded": 0,
+    "subAdjusted": 481.25,
+    "subWarnings": [],
+    "subCostLines": [
+      {
+        "id": "sub-labor",
+        "label": "Subcontract labor price",
+        "bucket": "quoted",
+        "quality": "known",
+        "basis": "sq",
+        "amount": 450,
+        "perSq": 450,
+        "applied": 450,
+        "note": null
+      },
+      {
+        "id": "sub-supervision",
+        "label": "Supervision",
+        "bucket": "retained",
+        "quality": "known",
+        "basis": "day",
+        "amount": 500,
+        "perSq": 31.25,
+        "applied": 31.25,
+        "note": null
+      },
+      {
+        "id": "sub-mobilization",
+        "label": "Mobilization",
+        "bucket": "excluded",
+        "quality": "allowance",
+        "basis": "sq",
+        "amount": 0,
+        "perSq": 0,
+        "applied": 0,
+        "note": null
+      },
+      {
+        "id": "sub-equipment",
+        "label": "Equipment supplied by contractor",
+        "bucket": "excluded",
+        "quality": "allowance",
+        "basis": "sq",
+        "amount": 0,
+        "perSq": 0,
+        "applied": 0,
+        "note": null
+      },
+      {
+        "id": "sub-travel",
+        "label": "Travel allowances",
+        "bucket": "excluded",
+        "quality": "allowance",
+        "basis": "sq",
+        "amount": 0,
+        "perSq": 0,
+        "applied": 0,
+        "note": null
+      },
+      {
+        "id": "sub-admin",
+        "label": "Administrative coordination",
+        "bucket": "excluded",
+        "quality": "allowance",
+        "basis": "sq",
+        "amount": 0,
+        "perSq": 0,
+        "applied": 0,
+        "note": null
+      },
+      {
+        "id": "sub-scope",
+        "label": "Excluded scope",
+        "bucket": "excluded",
+        "quality": "allowance",
+        "basis": "sq",
+        "amount": 45.7624,
+        "perSq": 45.7624,
+        "applied": 0,
+        "note": "Not applied."
+      },
+      {
+        "id": "sub-direct",
+        "label": "Additional direct expenses",
+        "bucket": "excluded",
+        "quality": "allowance",
+        "basis": "sq",
+        "amount": 0,
+        "perSq": 0,
+        "applied": 0,
+        "note": null
+      },
+      {
+        "id": "sub-contingency",
+        "label": "Contingency",
+        "bucket": "excluded",
+        "quality": "allowance",
+        "basis": "sq",
+        "amount": 0,
+        "perSq": 0,
+        "applied": 0,
+        "note": null
+      }
+    ],
+    "travelIncluded": {
+      "driverWages": 0,
+      "passengerWages": 0,
+      "overtimePremium": 0,
+      "payrollBurden": 0,
+      "expenses": 0,
+      "otherWages": 0,
+      "total": 0
+    },
+    "travelExcluded": {
+      "driverWages": 0,
+      "passengerWages": 0,
+      "overtimePremium": 0,
+      "payrollBurden": 0,
+      "expenses": 400,
+      "otherWages": 0,
+      "total": 400
+    },
+    "dayParts": {
+      "straightWages": 2416,
+      "straightBurden": 966.3999999999996,
+      "overtime": 0,
+      "travel": 0,
+      "equipment": 0,
+      "consumables": 0,
+      "supervision": 0,
+      "overhead": 1
+    },
+    "parts": [
+      {
+        "label": "Labor cost",
+        "self": 151,
+        "sub": null
+      },
+      {
+        "label": "Payroll burden",
+        "self": 60.39999999999998,
+        "sub": null
+      },
+      {
+        "label": "Travel",
+        "self": 0,
+        "sub": null
+      },
+      {
+        "label": "Equipment",
+        "self": 0,
+        "sub": null
+      },
+      {
+        "label": "Supervision",
+        "self": 0,
+        "sub": 31.25
+      },
+      {
+        "label": "Subcontract labor",
+        "self": null,
+        "sub": 450
+      },
+      {
+        "label": "Excluded costs · Not Applied",
+        "self": null,
+        "sub": 0
+      },
+      {
+        "label": "Other overhead",
+        "self": 1,
+        "sub": null
+      }
+    ]
+  },
+  "projectAt500SQ": {
+    "quantity": 500,
+    "blocked": null,
+    "inHouse": {
+      "total": 106199.99999999999,
+      "perSq": 212.39999999999998,
+      "productionDays": 31.25,
+      "scheduleDays": 32,
+      "workweeks": 6.25,
+      "paidLaborHours": 2000,
+      "productiveLaborHours": 2000,
+      "crewHours": 250,
+      "lines": [
+        {
+          "id": "wages",
+          "label": "Direct wages",
+          "total": 75500,
+          "perSq": 151,
+          "note": null
+        },
+        {
+          "id": "burden",
+          "label": "Payroll burden",
+          "total": 30199.99999999999,
+          "perSq": 60.39999999999998,
+          "note": null
+        },
+        {
+          "id": "overtime",
+          "label": "Overtime",
+          "total": 0,
+          "perSq": 0,
+          "note": null
+        },
+        {
+          "id": "travel",
+          "label": "Travel",
+          "total": 0,
+          "perSq": 0,
+          "note": null
+        },
+        {
+          "id": "equipment",
+          "label": "Equipment",
+          "total": 0,
+          "perSq": 0,
+          "note": null
+        },
+        {
+          "id": "supervision",
+          "label": "Supervision",
+          "total": 0,
+          "perSq": 0,
+          "note": null
+        },
+        {
+          "id": "other",
+          "label": "Other costs",
+          "total": 500,
+          "perSq": 1,
+          "note": null
+        }
+      ]
+    },
+    "subcontract": {
+      "total": 240625,
+      "perSq": 481.25,
+      "productionDays": 31.25,
+      "scheduleDays": 32,
+      "workweeks": 6.25,
+      "paidLaborHours": null,
+      "productiveLaborHours": null,
+      "crewHours": null,
+      "lines": [
+        {
+          "id": "labor",
+          "label": "Contract labor",
+          "total": 225000,
+          "perSq": 450,
+          "note": null
+        },
+        {
+          "id": "supervision",
+          "label": "Retained supervision",
+          "total": 15625,
+          "perSq": 31.25,
+          "note": null
+        },
+        {
+          "id": "equipment",
+          "label": "Equipment",
+          "total": 0,
+          "perSq": 0,
+          "note": null
+        },
+        {
+          "id": "exclusions",
+          "label": "Exclusions",
+          "total": 0,
+          "perSq": 0,
+          "note": "Not applied."
+        },
+        {
+          "id": "other",
+          "label": "Other costs",
+          "total": 0,
+          "perSq": 0,
+          "note": null
+        }
+      ]
+    },
+    "difference": 134425,
+    "lower": "self",
+    "durationGap": 0,
+    "shorter": "tie",
+    "inHouseProduction": 16,
+    "subcontractProduction": 16,
+    "retained": 15625,
+    "fixedOnce": 0,
+    "warnings": []
+  }
+}
