@@ -436,6 +436,7 @@ export function Dashboard() {
           }}
           onEditCrew={() => setEditingCrew(true)}
         />
+        <MissList state={state} quantity={checkQuantity} onQuantity={setCheckQuantity} lower={decisionQuote.lower} />
         <div className="grid gap-4 lg:grid-cols-[minmax(0,7fr)_minmax(18rem,3fr)]">
         <section className="min-w-0 space-y-4">
           {result.blocked ? <p className="text-sm font-medium text-bad">{result.blocked}</p> : null}
@@ -1350,8 +1351,6 @@ function DecisionCheck({
   const perSqGap = Number.isFinite(model.inHouse.perSq) && Number.isFinite(model.subcontract.perSq) ? rateText(Math.abs(model.inHouse.perSq - model.subcontract.perSq)) : "—";
   const sliderValue = Math.min(5000, Math.max(25, Number.isFinite(quantity) ? quantity : 500));
   const onGrid = quantity >= 25 && quantity <= 5000 && quantity % 25 === 0;
-  const misses = useMemo(() => laborMisses(state, quantity, model.lower), [state, quantity, model.lower]);
-  const flips = misses.filter((row) => row.flips);
   return (
     <div className="mx-auto max-w-[760px] space-y-3 px-4 py-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6">
       <div className="flex items-center justify-between gap-3">
@@ -1427,25 +1426,43 @@ function DecisionCheck({
           ))}
         </div>
       </section>
-      {misses.length ? (
-      <section className="rounded-xl border border-line bg-surface px-4 py-3">
-        <h3 className="text-sm font-semibold">If the plan is missed</h3>
-        <p className="mt-1 text-xs text-muted">Each row changes one thing. The job stays {quantity.toLocaleString("en-US")} SQ.</p>
-        <ul className="mt-3 divide-y divide-line">
-          {misses.map((row) => (
-            <li key={row.name} className="flex items-baseline justify-between gap-3 py-2">
-              <span>
-                <span className="block text-sm">{row.name}</span>
-                <span className="text-xs text-muted">{row.note}</span>
-              </span>
-              <span className={`shrink-0 text-sm font-semibold tabular-nums ${row.delta > 0 ? "text-bad" : row.delta < 0 ? "text-good" : ""}`}>{signedMoney(row.delta)}</span>
-            </li>
-          ))}
-        </ul>
-        <p className="mt-2 text-xs text-muted">{flips.length ? `${flips.length} of these change the lower-cost option.` : "None of these changes the lower-cost option."}</p>
-      </section>
-      ) : null}
+      <MissList state={state} quantity={quantity} onQuantity={onQuantity} lower={model.lower} presets={false} />
     </div>
+  );
+}
+
+function MissList({ state, quantity, onQuantity, lower, presets = true }: { state: DashboardState; quantity: number; onQuantity: (value: number) => void; lower: ProjectModel["lower"]; presets?: boolean }) {
+  const misses = useMemo(() => laborMisses(state, quantity, lower), [state, quantity, lower]);
+  const flips = misses.filter((row) => row.flips);
+  if (!misses.length) return null;
+  return (
+    <section className="rounded-xl border border-line bg-surface px-4 py-3">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <h2 className="text-lg font-bold">If the plan is missed</h2>
+        <p className="text-xs text-muted">On a {quantity.toLocaleString("en-US")} SQ job. One change at a time.</p>
+      </div>
+      <ul className="mt-2 divide-y divide-line">
+        {misses.map((row) => (
+          <li key={row.name} className="flex items-baseline justify-between gap-3 py-2">
+            <span>
+              <span className="block text-sm">{row.name}</span>
+              <span className="text-xs text-muted">{row.note}</span>
+            </span>
+            <span className={`shrink-0 text-sm font-semibold tabular-nums ${row.delta > 0 ? "text-bad" : row.delta < 0 ? "text-good" : ""}`}>{signedMoney(row.delta)}</span>
+          </li>
+        ))}
+      </ul>
+      {presets ? (
+      <div className="mt-2 flex flex-wrap gap-2">
+        {[250, 500, 1000, 5000].map((preset) => (
+          <button key={preset} type="button" aria-pressed={quantity === preset} onClick={() => onQuantity(preset)} className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${quantity === preset ? "bg-ink text-surface" : "border border-line"}`}>
+            {preset.toLocaleString("en-US")} SQ
+          </button>
+        ))}
+      </div>
+      ) : null}
+      <p className="mt-2 text-xs text-muted">{flips.length ? `${flips.length} of these change the lower-cost option.` : "None of these changes the lower-cost option."}</p>
+    </section>
   );
 }
 
