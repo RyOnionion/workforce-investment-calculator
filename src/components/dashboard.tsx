@@ -514,7 +514,7 @@ export function Dashboard() {
       </div>
 
       {decision && !compare && !advanced && !project ? (
-        <DecisionCheck quantity={checkQuantity} onQuantity={setCheckQuantity} model={decisionQuote} onClose={showQuick} />
+        <DecisionCheck state={state} quantity={checkQuantity} onQuantity={setCheckQuantity} model={decisionQuote} onClose={showQuick} />
       ) : null}
 
       {dial ? (
@@ -1332,11 +1332,13 @@ function Filter({ label, value, options, labels, onChange }: { label: string; va
 type CostDialId = "self" | "sub" | "advantage" | "break";
 
 function DecisionCheck({
+  state,
   quantity,
   onQuantity,
   model,
   onClose,
 }: {
+  state: DashboardState;
   quantity: number;
   onQuantity: (value: number) => void;
   model: ProjectModel;
@@ -1348,6 +1350,8 @@ function DecisionCheck({
   const perSqGap = Number.isFinite(model.inHouse.perSq) && Number.isFinite(model.subcontract.perSq) ? rateText(Math.abs(model.inHouse.perSq - model.subcontract.perSq)) : "—";
   const sliderValue = Math.min(5000, Math.max(25, Number.isFinite(quantity) ? quantity : 500));
   const onGrid = quantity >= 25 && quantity <= 5000 && quantity % 25 === 0;
+  const misses = useMemo(() => laborMisses(state, quantity, model.lower), [state, quantity, model.lower]);
+  const flips = misses.filter((row) => row.flips);
   return (
     <div className="mx-auto max-w-[760px] space-y-3 px-4 py-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6">
       <div className="flex items-center justify-between gap-3">
@@ -1423,8 +1427,66 @@ function DecisionCheck({
           ))}
         </div>
       </section>
+      {misses.length ? (
+      <section className="rounded-xl border border-line bg-surface px-4 py-3">
+        <h3 className="text-sm font-semibold">If the plan is missed</h3>
+        <p className="mt-1 text-xs text-muted">Each row changes one thing. The job stays {quantity.toLocaleString("en-US")} SQ.</p>
+        <ul className="mt-3 divide-y divide-line">
+          {misses.map((row) => (
+            <li key={row.name} className="flex items-baseline justify-between gap-3 py-2">
+              <span>
+                <span className="block text-sm">{row.name}</span>
+                <span className="text-xs text-muted">{row.note}</span>
+              </span>
+              <span className={`shrink-0 text-sm font-semibold tabular-nums ${row.delta > 0 ? "text-bad" : row.delta < 0 ? "text-good" : ""}`}>{signedMoney(row.delta)}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="mt-2 text-xs text-muted">{flips.length ? `${flips.length} of these change the lower-cost option.` : "None of these changes the lower-cost option."}</p>
+      </section>
+      ) : null}
     </div>
   );
+}
+
+function laborMisses(state: DashboardState, quantity: number, planLower: ProjectModel["lower"]) {
+  const plan = modelProject(state, quantity);
+  if (!Number.isFinite(plan.inHouse.total)) return [];
+  const men = headcountOf(state.positions);
+  const wage = blendedWage(state.positions);
+  const squares = Number(state.crewProduction);
+  const cases: { name: string; next: DashboardState }[] = [];
+  if (Number.isFinite(wage)) cases.push({ name: "Wage up $1", next: withUniformWage(state, wage + 1) });
+  const other = state.burdenLines.find((line) => line.id === "other" && line.basis === "percent" && !line.excluded);
+  if (other) {
+    cases.push({
+      name: "Burden up 10 points",
+      next: { ...state, burdenLines: state.burdenLines.map((line) => (line.id === "other" ? { ...line, percent: line.percent + 0.1 } : line)) },
+    });
+  }
+  if (squares > 0) {
+    cases.push({ name: "25% slower day", next: { ...state, crewProduction: squares * 0.75, productiveHours: null, productionBasis: "held" } });
+    cases.push({ name: "25% faster day", next: { ...state, crewProduction: squares * 1.25, productiveHours: null, productionBasis: "held" } });
+  }
+  if (Math.abs(state.hoursPerDay - 10) > 0.05) cases.push({ name: "10-hour day, squares stay", next: withPaidHours(state, 10) });
+  if (men > 1) cases.push({ name: "One fewer man, squares stay", next: applyCrewCount(state, men - 1, "day") });
+  if (men > 0) cases.push({ name: "One more man, squares stay", next: applyCrewCount(state, men + 1, "day") });
+  return cases
+    .map((item) => {
+      const priced = modelProject(item.next, quantity);
+      const delta = priced.inHouse.total - plan.inHouse.total;
+      const lower = priced.lower === "self" ? "In-house" : priced.lower === "sub" ? "Subcontractor" : priced.lower === "tie" ? "Same cost" : "Not calculated";
+      const flips = priced.lower !== planLower && priced.lower != null && planLower != null;
+      return { name: item.name, delta, flips, note: flips ? `Lower-cost option becomes ${lower}.` : `Still ${lower === "Not calculated" ? "not calculated" : lower.toLowerCase()}.` };
+    })
+    .filter((row) => Number.isFinite(row.delta))
+    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+}
+
+function signedMoney(value: number) {
+  if (!Number.isFinite(value)) return "—";
+  if (Math.abs(value) < 0.5) return money(0);
+  return `${value > 0 ? "+" : "−"}${money(Math.abs(value))}`;
 }
 
 function MenuItem({ children, onClick, pressed = false }: { children: ReactNode; onClick: () => void; pressed?: boolean }) {
