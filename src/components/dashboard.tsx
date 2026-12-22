@@ -503,7 +503,7 @@ export function Dashboard() {
           <h2 className="text-lg font-bold">Subcontract</h2>
           <p className="mt-1 text-sm text-muted">The crew and its labor cost are set above. This quote is the comparison.</p>
           <div className="mt-4 space-y-4">
-            <NumberField label="Subcontract rate" value={lineAmount(state, "sub-labor", state.subRate)} suffix={lineSuffix(state, "sub-labor", "sq")} min={0} step={1} onChange={(subRate) => touch(editSubAmount(state, "sub-labor", "sq", "subRate", subRate))} />
+            <NumberField label="Subcontract rate" value={lineAmount(state, "sub-labor", state.subRate)} suffix={lineSuffix(state, "sub-labor", "sq")} min={0} max={Math.max(800, lineAmount(state, "sub-labor", state.subRate))} step={1} onChange={(subRate) => touch(editSubAmount(state, "sub-labor", "sq", "subRate", subRate))} />
           </div>
 
           <button type="button" onClick={showDecision} className="mt-5 min-h-11 w-full rounded-lg bg-ink px-3 text-sm font-semibold text-surface">
@@ -1391,6 +1391,16 @@ function DecisionCheck({
       </section>
       <section className="rounded-xl border border-line bg-surface px-4 py-3">
         <p className="text-sm font-semibold">Job size</p>
+        <input
+          aria-label="Decision job size"
+          type="range"
+          min={1}
+          max={Math.max(5000, Number.isFinite(quantity) ? quantity : 500)}
+          step={25}
+          value={Number.isFinite(quantity) ? quantity : 500}
+          onChange={(event) => onQuantity(Number(event.target.value))}
+          className="mt-2 h-11 w-full accent-[var(--color-good)]"
+        />
         <label className="mt-2 flex min-h-11 items-center rounded-lg border border-line">
           <span className="sr-only">Exact squares</span>
           <input
@@ -1398,7 +1408,7 @@ function DecisionCheck({
             type="number"
             inputMode="decimal"
             min={1}
-            step={1}
+            step="any"
             value={Number.isFinite(quantity) ? quantity : ""}
             onChange={(event) => {
               const next = event.target.valueAsNumber;
@@ -1542,12 +1552,13 @@ function CostDial({
   const controls = {
     self: {
       title: "In-house cost",
-      lede: "Set the squares this crew installs in a day. More squares lower the cost per square. Crew size, wage, and hours stay put.",
+      lede: "Slide the squares this crew installs in a day. More squares lower the cost per square. Crew size, wage, and hours stay put.",
       effect: "The advantage updates. The subcontract price and the break-even point stay the same.",
       slider: "Squares per day",
       suffix: "SQ/day",
-      min: 0.25,
-      step: 1,
+      min: Math.min(1, production),
+      max: Math.max(48, production),
+      step: 0.5,
       presets: [12, 16, 20],
       stepper: true,
       value: production,
@@ -1555,11 +1566,12 @@ function CostDial({
     },
     sub: {
       title: "Subcontract cost",
-      lede: "Set the subcontract price. The total keeps retained costs, including daily supervision.",
+      lede: "Slide the subcontract price. The total keeps retained costs, including daily supervision.",
       effect: "The advantage and the break-even point update. The in-house cost stays the same.",
       slider: "Subcontract rate",
       suffix: "$/SQ",
       min: 0,
+      max: Math.max(800, quote),
       step: 1,
       presets: [] as number[],
       stepper: false,
@@ -1568,12 +1580,13 @@ function CostDial({
     },
     advantage: {
       title: "Cost advantage",
-      lede: "Set the squares per day. The advantage is the gap between the subcontract cost and the in-house cost.",
+      lede: "Slide the squares per day. The advantage is the gap between the subcontract cost and the in-house cost.",
       effect: "The in-house cost updates with this pace. The subcontract price and the break-even point stay the same.",
       slider: "Squares per day",
       suffix: "SQ/day",
-      min: 0.25,
-      step: 1,
+      min: Math.min(1, production),
+      max: Math.max(48, production),
+      step: 0.5,
       presets: [12, 16, 20],
       stepper: true,
       value: production,
@@ -1581,12 +1594,13 @@ function CostDial({
     },
     break: {
       title: "Break-even",
-      lede: "Set paid hours. Overtime follows this workweek. Squares per day stay put, so a longer day changes what the crew must install to match the subcontract price.",
+      lede: "Slide paid hours. Overtime follows this workweek. Squares per day stay put, so a longer day changes what the crew must install to match the subcontract price.",
       effect: "The in-house cost and the advantage update. Squares per day and the subcontract price stay the same.",
       slider: "Paid hours",
       suffix: "hours",
-      min: 1,
-      step: 1,
+      min: Math.min(4, hours),
+      max: Math.max(12, hours),
+      step: 0.5,
       presets: [8, 10],
       stepper: true,
       value: hours,
@@ -1618,7 +1632,7 @@ function CostDial({
         {id === "break" && Number.isFinite(result.productionGap) ? <p className="mt-2 text-center text-sm">{result.aboveBreakEven ? `${sqText(result.productionGap ?? Number.NaN)} above this break-even.` : `${sqText(Math.abs(result.productionGap ?? 0))} below this break-even.`}</p> : null}
         <div className="mt-8">
           <p className="text-sm font-medium">{controls.slider}</p>
-          <QuantityControl label={controls.slider} value={controls.value} suffix={controls.suffix} min={controls.min} step={controls.step} presets={controls.presets} stepper={controls.stepper} onChange={controls.onChange} />
+          <QuantityControl label={controls.slider} value={controls.value} suffix={controls.suffix} min={controls.min} max={controls.max} step={controls.step} presets={controls.presets} stepper={controls.stepper} onChange={controls.onChange} />
         </div>
         <div className="mt-8 grid gap-2">
           {others.map(([label, value]) => (
@@ -1685,19 +1699,20 @@ function LaborFormula({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="text-lg font-bold">Labor cost</h2>
-          <p className="mt-1 text-sm text-muted">Set the men, the hours, and the squares. The cost, and the cost with overtime, follow those steps.</p>
+          <p className="mt-1 text-sm text-muted">Slide the men, the hours, and the squares. The cost, and the cost with overtime, follow those steps.</p>
         </div>
         <button type="button" onClick={onEditCrew} className="min-h-11 rounded-lg border border-line px-3 text-sm font-semibold">Edit crew</button>
       </div>
       <div className="mt-4 grid gap-5 lg:grid-cols-3">
-        <FormulaStep n={1} label="How many men" value={men} suffix="men" min={1} step={1} presets={[6, 8, 10]} stepper onChange={onMen} note={paceNote} />
+        <FormulaStep n={1} label="How many men" value={men} suffix="men" min={1} max={Math.max(20, men)} step={1} presets={[6, 8, 10]} stepper onChange={onMen} note={paceNote} />
         <FormulaStep
           n={2}
           label="How many hours"
           value={hours}
           suffix="hours"
-          min={1}
-          step={1}
+          min={Math.min(4, hours)}
+          max={Math.max(12, hours)}
+          step={0.5}
           presets={[8, 10]}
           stepper
           onChange={onHours}
@@ -1710,17 +1725,17 @@ function LaborFormula({
             <button type="button" aria-pressed={pace === "day"} onClick={() => onPace("day")} className={`min-h-11 rounded-lg px-2 text-sm font-semibold ${pace === "day" ? "bg-ink text-surface" : "border border-line"}`}>Crew per day</button>
           </div>
           {pace === "man" ? (
-            <QuantityControl label="Squares per man" value={Number.isFinite(perMan) ? perMan : 0} min={0.25} step={0.25} suffix="SQ/man" presets={[1, 2, 3]} stepper onChange={onPerMan} />
+            <QuantityControl label="Squares per man" value={Number.isFinite(perMan) ? perMan : 0} min={0.25} max={Math.max(6, Number.isFinite(perMan) ? perMan : 0)} step={0.05} suffix="SQ/man" presets={[1, 2, 3]} stepper onChange={onPerMan} />
           ) : (
-            <QuantityControl label="Squares per day" value={squares} min={0.25} step={1} suffix="SQ/day" presets={[12, 16, 20]} stepper onChange={onPerDay} />
+            <QuantityControl label="Squares per day" value={squares} min={Math.min(4, squares || 4)} max={Math.max(48, squares)} step={0.5} suffix="SQ/day" presets={[12, 16, 20]} stepper onChange={onPerDay} />
           )}
           <p className="mt-1 text-xs text-muted">{Number.isFinite(perMan) ? `${perMan.toFixed(2)} SQ per man · ${trimSquares(squares)} SQ/day for the crew` : "Squares per man need a crew and a day's production."}</p>
         </div>
       </div>
       <div className="mt-5 max-w-md">
         <p className="text-sm font-medium">Crew cost</p>
-        <QuantityControl label="Crew cost" value={Number.isFinite(wage) ? wage : 0} min={0} step={1} suffix="$/hour" onChange={onWage} />
-        <p className="mt-1 text-xs text-muted">{uniform ? "Every worker is paid this straight-time wage." : "Weighted from the crew. Typing this sets one wage for every worker."} {burdenLabel}.</p>
+        <QuantityControl label="Crew cost" value={Number.isFinite(wage) ? wage : 0} min={Math.min(15, wage || 15)} max={Math.max(80, wage || 15)} step={0.25} suffix="$/hour" onChange={onWage} />
+        <p className="mt-1 text-xs text-muted">{uniform ? "Every worker is paid this straight-time wage." : "Weighted from the crew. Sliding this sets one wage for every worker."} {burdenLabel}.</p>
       </div>
       {result.blocked ? <p className="mt-4 text-sm font-medium text-bad">{result.blocked}</p> : null}
       <div className="mt-5 grid gap-3 sm:grid-cols-3">
@@ -1736,25 +1751,40 @@ function StepMark({ n }: { n: number }) {
   return <span className="mr-2 inline-flex h-6 w-6 items-center justify-center rounded-full bg-ink text-xs font-bold text-surface">{n}</span>;
 }
 
-function FormulaStep({ n, label, value, suffix, min, step, presets, stepper = false, onChange, note }: { n: number; label: string; value: number; suffix: string; min: number; step: number; presets?: number[]; stepper?: boolean; onChange: (value: number) => void; note: string }) {
+function FormulaStep({ n, label, value, suffix, min, max, step, presets, stepper = false, onChange, note }: { n: number; label: string; value: number; suffix: string; min: number; max: number; step: number; presets?: number[]; stepper?: boolean; onChange: (value: number) => void; note: string }) {
   return (
     <div>
       <p className="text-sm font-medium"><StepMark n={n} />{label}</p>
-      <QuantityControl label={label} value={value} min={min} step={step} suffix={suffix} presets={presets} stepper={stepper} onChange={onChange} />
+      <QuantityControl label={label} value={value} min={min} max={max} step={step} suffix={suffix} presets={presets} stepper={stepper} onChange={onChange} />
       <p className="mt-1 text-xs text-muted">{note}</p>
     </div>
   );
 }
 
-function QuantityControl({ label, value, min, step, suffix, presets = [], stepper = false, onChange }: { label: string; value: number; min: number; step: number; suffix: string; presets?: number[]; stepper?: boolean; onChange: (value: number) => void }) {
+function QuantityControl({ label, value, min, max, step, suffix, presets = [], stepper = false, onChange }: { label: string; value: number; min: number; max: number; step: number; suffix: string; presets?: number[]; stepper?: boolean; onChange: (value: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
   const shown = Number.isFinite(value) ? value : min;
   const display = String(Math.round(shown * 100) / 100);
+  const floor = Math.min(min, shown);
+  const ceiling = Math.max(max, shown);
   const nudge = (direction: number) => onChange(Math.max(min, Math.round((Number(display) + direction * step) * 100) / 100));
   const selected = (preset: number) => Math.abs(shown - preset) < 0.001;
   return (
     <div className="mt-2">
-      <div className="flex items-center gap-2">
+      <input
+        aria-label={`${label} slider`}
+        type="range"
+        min={floor}
+        max={ceiling}
+        step={step}
+        value={shown}
+        onChange={(event) => {
+          setDraft(null);
+          onChange(Number(event.target.value));
+        }}
+        className="h-12 w-full accent-[var(--color-good)]"
+      />
+      <div className="mt-2 flex items-center gap-2">
         {stepper ? <button type="button" aria-label={`Decrease ${label}`} onClick={() => { setDraft(null); nudge(-1); }} className="min-h-11 min-w-11 rounded-lg border border-line text-lg font-semibold">−</button> : null}
         <label className="flex min-h-11 min-w-0 flex-1 items-center rounded-lg border border-line">
           <span className="sr-only">{label}</span>
@@ -1877,6 +1907,18 @@ function NumberField({ label, hint, value, onChange, suffix, min, max, step }: {
         {label}
         {hint ? <span className="text-xs font-normal text-muted">{hint}</span> : null}
       </span>
+      {max != null ? (
+        <input
+          aria-label={`${label} slider`}
+          type="range"
+          min={Math.min(min ?? 0, Number.isFinite(value) ? value : 0)}
+          max={Math.max(max, Number.isFinite(value) ? value : max)}
+          step={step ?? 1}
+          value={Number.isFinite(value) ? value : 0}
+          onChange={(event) => onChange(Number(event.target.value))}
+          className="mt-2 h-12 w-full accent-[var(--color-good)]"
+        />
+      ) : null}
       <span className="mt-1 flex min-h-11 items-center rounded-lg border border-line bg-surface">
         <input
           type="number"
