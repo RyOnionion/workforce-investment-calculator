@@ -4,15 +4,31 @@ import { makeBody, stepBodies, type Body } from "@/lib/melon-physics";
 
 export const Route = createFileRoute("/")({ component: Home });
 
-type Walker = { dir: number; speed: number; color: string; phase: number; bonk: number; body: Body };
+type Climber = {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  spin: number;
+  color: string;
+  phase: number;
+  state: "climb" | "fall";
+  speed: number;
+};
+
 type Floater = { x: number; y: number; life: number; text: string };
+type Burst = { x: number; y: number; life: number };
 
 const SHIRTS = ["#e07a7a", "#7eb6e0", "#9ddeb5", "#f3d7a1", "#c9a4e0"];
+const FLESH = ["#e7a04a", "#f0a35a", "#f6c56b", "#d9842b"];
 
 function Home() {
   const surfaceRef = useRef<HTMLCanvasElement>(null);
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
+  const [inside, setInside] = useState(0);
+  const [over, setOver] = useState(false);
 
   useEffect(() => {
     const saved = Number(localStorage.getItem("cantaloupe-bonk") || 0);
@@ -28,65 +44,147 @@ function Home() {
     const surface: HTMLCanvasElement = node;
     const ink: CanvasRenderingContext2D = context;
 
-    const bodies: Body[] = [];
-    const walkers: Walker[] = SHIRTS.map((color, index) => {
-      const body = makeBody({ x: 90 + index * 130, y: 400, r: 14, kind: "head", mass: 3.2, bounce: 0.15, grip: 0.9, color });
-      bodies.push(body);
-      return { dir: index % 2 === 0 ? 1 : -1, speed: 54 + index * 9, color, phase: index * 1.2, bonk: 0, body };
-    });
-    const floaters: Floater[] = [];
-    const state = { aim: 0.5, cool: 0, score: 0, w: 800, h: 640 };
+    const world = {
+      bodies: [] as Body[],
+      climbers: [] as Climber[],
+      floaters: [] as Floater[],
+      bursts: [] as Burst[],
+      aim: 0.5,
+      cool: 0,
+      score: 0,
+      inside: 0,
+      over: false,
+      spawn: 0.4,
+      w: 800,
+      h: 640,
+    };
+
+    function layout() {
+      const ground = world.h - 46;
+      return { ground, roof: 64, baseTop: ground - 108, windowBottom: ground - 168 };
+    }
+
+    function lanes() {
+      const inset = 36;
+      return [0, 1, 2, 3, 4].map((index) => inset + ((world.w - inset * 2) * index) / 4);
+    }
+
+    function spawnClimber() {
+      const taken = world.climbers.filter((climber) => climber.state === "climb");
+      const open = lanes().filter((lane) => taken.every((climber) => Math.abs(climber.x - lane) > 36));
+      const spot = (open.length > 0 ? open : lanes())[Math.floor(Math.random() * (open.length > 0 ? open.length : lanes().length))];
+      const { baseTop } = layout();
+      world.climbers.push({
+        x: spot,
+        y: baseTop + 8,
+        vx: 0,
+        vy: 0,
+        angle: 0,
+        spin: 0,
+        color: SHIRTS[Math.floor(Math.random() * SHIRTS.length)],
+        phase: Math.random() * 6,
+        state: "climb",
+        speed: 46 + Math.random() * 18,
+      });
+    }
+
+    function reset() {
+      world.bodies = [];
+      world.climbers = [];
+      world.floaters = [];
+      world.bursts = [];
+      world.score = 0;
+      world.inside = 0;
+      world.over = false;
+      world.spawn = 0.6;
+      world.cool = 0;
+      setScore(0);
+      setInside(0);
+      setOver(false);
+      spawnClimber();
+      spawnClimber();
+      spawnClimber();
+    }
+
+    function explode(melon: Body) {
+      world.bursts.push({ x: melon.x, y: melon.y, life: 0.35 });
+      for (let piece = 0; piece < 8; piece += 1) {
+        const angle = (Math.PI * 2 * piece) / 8 + Math.random() * 0.4;
+        const speed = 160 + Math.random() * 150;
+        const pieceBody = makeBody({
+          x: melon.x,
+          y: melon.y,
+          r: 5 + Math.random() * 4,
+          kind: "chunk",
+          mass: 0.18,
+          vx: Math.cos(angle) * speed + melon.vx * 0.2,
+          vy: Math.sin(angle) * speed + melon.vy * 0.15,
+          spin: (Math.random() - 0.5) * 12,
+          bounce: 0.35,
+          grip: 0.2,
+          color: FLESH[piece % FLESH.length],
+        });
+        pieceBody.life = 1.15;
+        world.bodies.push(pieceBody);
+      }
+    }
+
+    function dropAt(clientX: number) {
+      if (world.over) {
+        reset();
+        return;
+      }
+      const rect = surface.getBoundingClientRect();
+      const x = Math.min(world.w - 24, Math.max(24, clientX - rect.left));
+      world.aim = (x - 24) / Math.max(1, world.w - 48);
+      if (world.cool > 0) return;
+      world.cool = 0.32;
+      world.bodies.push(makeBody({
+        x,
+        y: 48,
+        r: 16,
+        kind: "melon",
+        mass: 1,
+        vx: (Math.random() - 0.5) * 24,
+        vy: 30,
+        spin: (Math.random() - 0.5) * 2,
+        bounce: 0.46,
+        grip: 0.4,
+      }));
+    }
 
     function resize() {
       const parent = surface.parentElement;
       const w = parent?.clientWidth ?? window.innerWidth;
-      const h = Math.max(520, Math.min(window.innerHeight, 860));
+      const h = Math.max(520, Math.min(window.innerHeight, 900));
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       surface.width = Math.floor(w * dpr);
       surface.height = Math.floor(h * dpr);
       surface.style.width = `${w}px`;
       surface.style.height = `${h}px`;
       ink.setTransform(dpr, 0, 0, dpr, 0, 0);
-      state.w = w;
-      state.h = h;
-    }
-
-    function dropAt(clientX: number) {
-      const rect = surface.getBoundingClientRect();
-      const x = Math.min(state.w - 24, Math.max(24, clientX - rect.left));
-      state.aim = (x - 24) / Math.max(1, state.w - 48);
-      if (state.cool > 0) return;
-      state.cool = 0.28;
-      bodies.push(makeBody({
-        x,
-        y: 70,
-        r: 16,
-        kind: "melon",
-        mass: 1,
-        vx: (Math.random() - 0.5) * 30,
-        vy: 40,
-        spin: (Math.random() - 0.5) * 2,
-        bounce: 0.52,
-        grip: 0.55,
-      }));
+      world.w = w;
+      world.h = h;
     }
 
     const onPointerDown = (event: PointerEvent) => dropAt(event.clientX);
     const onPointerMove = (event: PointerEvent) => {
+      if (world.over) return;
       const rect = surface.getBoundingClientRect();
-      const x = Math.min(state.w - 24, Math.max(24, event.clientX - rect.left));
-      state.aim = (x - 24) / Math.max(1, state.w - 48);
+      const x = Math.min(world.w - 24, Math.max(24, event.clientX - rect.left));
+      world.aim = (x - 24) / Math.max(1, world.w - 48);
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "ArrowLeft") state.aim = Math.max(0, state.aim - 0.05);
-      if (event.key === "ArrowRight") state.aim = Math.min(1, state.aim + 0.05);
+      if (event.key === "ArrowLeft") world.aim = Math.max(0, world.aim - 0.05);
+      if (event.key === "ArrowRight") world.aim = Math.min(1, world.aim + 0.05);
       if (event.key === " " || event.key === "Enter") {
         event.preventDefault();
-        dropAt(surface.getBoundingClientRect().left + 24 + state.aim * (state.w - 48));
+        dropAt(surface.getBoundingClientRect().left + 24 + world.aim * (world.w - 48));
       }
     };
 
     resize();
+    reset();
     window.addEventListener("resize", resize);
     surface.addEventListener("pointerdown", onPointerDown);
     surface.addEventListener("pointermove", onPointerMove);
@@ -98,76 +196,92 @@ function Home() {
       const dt = Math.min(0.033, (now - last) / 1000);
       last = now;
       frame = requestAnimationFrame(tick);
-      const { w, h } = state;
-      const ground = h - 28;
-      const headY = ground - 64;
-      state.cool = Math.max(0, state.cool - dt);
-      const pace = 1 + Math.min(1.4, state.score / 24);
+      const { ground, roof } = layout();
+      world.cool = Math.max(0, world.cool - dt);
+      const hurry = 1 + Math.min(1.3, world.score / 12);
 
-      for (const walker of walkers) {
-        walker.phase += dt * 7;
-        walker.bonk = Math.max(0, walker.bonk - dt);
-        const wanted = walker.dir * walker.speed * pace;
-        walker.body.vx += (wanted - walker.body.vx) * Math.min(1, dt * 2.2);
-        walker.body.vy = 0;
-        walker.body.y = headY;
-        if (walker.body.x < 40) walker.dir = 1;
-        if (walker.body.x > w - 40) walker.dir = -1;
-      }
-
-      stepBodies(bodies, dt, { left: 12, right: w - 12, ground });
-
-      for (const walker of walkers) {
-        walker.body.y = headY;
-        walker.body.vy = 0;
-        if (!walker.body.hit) continue;
-        walker.body.hit = false;
-        walker.bonk = 0.8;
-        state.score += 1;
-        setScore(state.score);
-        const stored = Number(localStorage.getItem("cantaloupe-bonk") || 0);
-        const nextBest = Math.max(state.score, Number.isFinite(stored) ? stored : 0);
-        localStorage.setItem("cantaloupe-bonk", String(nextBest));
-        setBest(nextBest);
-        floaters.push({ x: walker.body.x, y: headY - 40, life: 0.85, text: "BONK" });
-        bodies.push(makeBody({
-          x: walker.body.x,
-          y: headY - 22,
-          r: 9,
-          kind: "hat",
-          mass: 0.22,
-          vx: walker.body.vx + (Math.random() - 0.5) * 160,
-          vy: -460 - Math.random() * 80,
-          spin: (Math.random() - 0.5) * 14,
-          bounce: 0.35,
-          grip: 0.3,
-          color: "#3c2e22",
-        }));
-      }
-
-      for (let index = bodies.length - 1; index >= 0; index -= 1) {
-        const body = bodies[index];
-        if (body.kind === "hat") {
-          body.life -= dt;
-          if (body.life <= 0) bodies.splice(index, 1);
+      if (!world.over) {
+        world.spawn -= dt;
+        const climbing = world.climbers.filter((climber) => climber.state === "climb").length;
+        if (world.spawn <= 0 && climbing < 5) {
+          spawnClimber();
+          world.spawn = Math.max(0.85, 2.1 - world.score * 0.06);
         }
       }
-      const melons = bodies.filter((body) => body.kind === "melon");
-      if (melons.length > 28) {
-        const settled = melons.filter((body) => Math.hypot(body.vx, body.vy) < 40).sort((a, b) => a.y - b.y);
-        const doomed = settled[0];
-        if (doomed) bodies.splice(bodies.indexOf(doomed), 1);
+
+      for (const climber of world.climbers) {
+        climber.phase += dt * 7;
+        if (climber.state === "climb") {
+          if (!world.over) {
+            climber.y -= climber.speed * hurry * dt;
+            if (climber.y < roof + 18) {
+              climber.y = world.h + 200;
+              world.inside += 1;
+              setInside(world.inside);
+              if (world.inside >= 3) {
+                world.over = true;
+                setOver(true);
+              }
+            }
+          }
+        } else {
+          climber.vy += 1700 * dt;
+          climber.x += climber.vx * dt;
+          climber.y += climber.vy * dt;
+          climber.angle += climber.spin * dt;
+        }
+      }
+      world.climbers = world.climbers.filter((climber) => climber.y < world.h + 80);
+
+      stepBodies(world.bodies, dt, { left: 8, right: world.w - 8, ground });
+
+      for (let index = world.bodies.length - 1; index >= 0; index -= 1) {
+        const melon = world.bodies[index];
+        if (melon.kind !== "melon" || melon.vy < 80) continue;
+        const climber = world.climbers.find((person) => {
+          if (person.state !== "climb") return false;
+          const dx = melon.x - person.x;
+          const dy = melon.y - person.y;
+          return dx * dx + dy * dy < (melon.r + 20) * (melon.r + 20);
+        });
+        if (!climber) continue;
+        world.bodies.splice(index, 1);
+        explode(melon);
+        climber.state = "fall";
+        const away = climber.x < world.w / 2 ? -1 : 1;
+        climber.vx = away * (260 + Math.random() * 90);
+        climber.vy = -180 - Math.random() * 70;
+        climber.spin = away * (3 + Math.random() * 3);
+        world.score += 1;
+        setScore(world.score);
+        const stored = Number(localStorage.getItem("cantaloupe-bonk") || 0);
+        const nextBest = Math.max(world.score, Number.isFinite(stored) ? stored : 0);
+        localStorage.setItem("cantaloupe-bonk", String(nextBest));
+        setBest(nextBest);
+        world.floaters.push({ x: climber.x, y: climber.y - 28, life: 0.8, text: "+1" });
       }
 
-      for (const floater of floaters) {
+      for (let index = world.bodies.length - 1; index >= 0; index -= 1) {
+        const body = world.bodies[index];
+        if (body.kind !== "chunk") continue;
+        body.life -= dt;
+        if (body.life <= 0) world.bodies.splice(index, 1);
+      }
+      const melons = world.bodies.filter((body) => body.kind === "melon");
+      if (melons.length > 16) {
+        const oldest = melons.find((body) => Math.hypot(body.vx, body.vy) < 30);
+        if (oldest) world.bodies.splice(world.bodies.indexOf(oldest), 1);
+      }
+
+      for (const floater of world.floaters) {
         floater.life -= dt;
-        floater.y -= 34 * dt;
+        floater.y -= 30 * dt;
       }
-      for (let index = floaters.length - 1; index >= 0; index -= 1) {
-        if (floaters[index].life <= 0) floaters.splice(index, 1);
-      }
+      world.floaters = world.floaters.filter((floater) => floater.life > 0);
+      for (const burst of world.bursts) burst.life -= dt;
+      world.bursts = world.bursts.filter((burst) => burst.life > 0);
 
-      draw(ink, { w, h, aim: state.aim, bodies, walkers, floaters, ground, headY });
+      draw(ink, world, layout());
     };
     frame = requestAnimationFrame(tick);
 
@@ -181,73 +295,134 @@ function Home() {
   }, []);
 
   return (
-    <main className="min-h-screen bg-[#8ecae6] text-[#1c140c]">
+    <main className="min-h-screen bg-[#9fd4ef] text-[#1c140c]">
       <div className="relative">
         <div className="pointer-events-none absolute top-3 left-4 z-10">
           <h1 className="font-display text-3xl leading-none sm:text-4xl">Cantaloupe drop</h1>
-          <p className="mt-1 text-sm">Tap to drop. They bounce, roll, and bonk hats.</p>
+          <p className="mt-1 max-w-xs text-sm">Knock the climbers off before they reach the roof.</p>
         </div>
         <div className="pointer-events-none absolute top-3 right-4 z-10 text-right">
           <p className="font-display text-4xl tabular-nums">{score}</p>
           <p className="text-xs tracking-[0.14em] uppercase">Best {best}</p>
+          <p className="text-xs tracking-[0.14em] uppercase">Got in {inside}/3</p>
         </div>
-        <canvas ref={surfaceRef} className="block h-[100svh] w-full touch-none" aria-label="Drop cantaloupes from the roof" />
+        {over ? (
+          <p className="pointer-events-none absolute bottom-8 left-0 z-10 w-full text-center text-sm">Three got in. Tap to try again.</p>
+        ) : null}
+        <canvas ref={surfaceRef} className="block h-[100svh] w-full touch-none" aria-label="Drop cantaloupes on people climbing the building" />
       </div>
     </main>
   );
 }
 
-function draw(ink: CanvasRenderingContext2D, scene: { w: number; h: number; aim: number; bodies: Body[]; walkers: Walker[]; floaters: Floater[]; ground: number; headY: number }) {
-  const { w, h, ground, headY } = scene;
+function draw(
+  ink: CanvasRenderingContext2D,
+  world: {
+    w: number;
+    h: number;
+    aim: number;
+    over: boolean;
+    bodies: Body[];
+    climbers: Climber[];
+    floaters: Floater[];
+    bursts: Burst[];
+  },
+  box: { ground: number; roof: number; baseTop: number; windowBottom: number },
+) {
+  const { w, h } = world;
+  const { ground, roof, baseTop, windowBottom } = box;
   const sky = ink.createLinearGradient(0, 0, 0, h);
-  sky.addColorStop(0, "#9fd4ef");
-  sky.addColorStop(1, "#d7efe4");
+  sky.addColorStop(0, "#8ecae6");
+  sky.addColorStop(1, "#d7efe8");
   ink.fillStyle = sky;
   ink.fillRect(0, 0, w, h);
-  ink.fillStyle = "#6d5844";
-  ink.fillRect(0, 64, w, ground - 64);
-  const rows = Math.max(1, Math.ceil((ground - 96) / 46));
+
+  ink.fillStyle = "#e7e1d6";
+  ink.fillRect(0, roof + 16, w, ground - roof - 16);
+  ink.fillStyle = "#4a3f36";
+  ink.fillRect(0, roof, w, 18);
+  ink.fillStyle = "#6b5c4e";
+  ink.fillRect(0, roof + 18, w, 8);
+
+  const columns = w < 520 ? 3 : 4;
+  const windowW = 34;
+  const windowH = 44;
+  const margin = Math.max(48, w * 0.1);
+  const columnGap = (w - margin * 2) / columns;
+  const rows = Math.max(2, Math.min(5, Math.floor((windowBottom - (roof + 40)) / 62)));
   for (let row = 0; row < rows; row += 1) {
-    for (let col = 0; col < Math.ceil(w / 54); col += 1) {
-      ink.fillStyle = (row + col) % 2 === 0 ? "#f4e2b5" : "#8ecae6";
-      ink.fillRect(16 + col * 54, 92 + row * 46, 28, 22);
+    for (let col = 0; col < columns; col += 1) {
+      const x = margin + columnGap * col + columnGap / 2 - windowW / 2;
+      const y = roof + 40 + row * 62;
+      if (y + windowH > windowBottom) continue;
+      ink.fillStyle = "#f7f1e7";
+      ink.fillRect(x - 4, y - 4, windowW + 8, windowH + 8);
+      ink.fillStyle = "#243044";
+      ink.fillRect(x, y, windowW, windowH);
+      ink.strokeStyle = "#9fd4ef";
+      ink.lineWidth = 1;
+      ink.beginPath();
+      ink.moveTo(x + windowW / 2, y);
+      ink.lineTo(x + windowW / 2, y + windowH);
+      ink.moveTo(x, y + windowH / 2);
+      ink.lineTo(x + windowW, y + windowH / 2);
+      ink.stroke();
     }
   }
+
+  ink.fillStyle = "#cfc6b8";
+  ink.fillRect(0, baseTop, w, ground - baseTop);
+  ink.fillStyle = "#b7ad9e";
+  ink.fillRect(0, baseTop, w, 10);
+  const doorW = 46;
+  const doorH = 74;
+  const doorX = w / 2 - doorW / 2;
+  const doorY = ground - doorH;
+  ink.fillStyle = "#f7f1e7";
+  ink.fillRect(doorX - 6, doorY - 6, doorW + 12, doorH + 6);
   ink.fillStyle = "#3c2e22";
-  ink.fillRect(0, 58, w, 22);
-  ink.fillStyle = "#cbb89a";
-  ink.fillRect(0, ground, w, h - ground);
-  ink.fillStyle = "#b7a484";
-  ink.fillRect(0, ground, w, 8);
-
-  for (const body of scene.bodies) {
-    if (body.kind === "head") continue;
-    ink.fillStyle = "rgba(60,46,34,0.18)";
-    ink.beginPath();
-    ink.ellipse(body.x, ground - 3, body.r * 0.8, 5, 0, 0, Math.PI * 2);
-    ink.fill();
-  }
-  for (const walker of scene.walkers) drawWalker(ink, walker, headY);
-  for (const body of scene.bodies) {
-    if (body.kind === "melon") drawMelon(ink, body);
-    if (body.kind === "hat") drawHat(ink, body);
-  }
-
-  const aimX = 24 + scene.aim * (w - 48);
-  ink.globalAlpha = 0.45;
-  drawMelon(ink, { x: aimX, y: 40, r: 16, angle: 0 } as Body);
-  ink.globalAlpha = 1;
-  ink.strokeStyle = "#3c2e22";
-  ink.setLineDash([4, 6]);
+  ink.fillRect(doorX, doorY, doorW, doorH);
+  ink.fillStyle = "#e7a04a";
   ink.beginPath();
-  ink.moveTo(aimX, 58);
-  ink.lineTo(aimX, headY);
-  ink.stroke();
-  ink.setLineDash([]);
+  ink.arc(doorX + doorW - 10, doorY + doorH / 2, 2.2, 0, Math.PI * 2);
+  ink.fill();
+
+  ink.fillStyle = "#d5cfc3";
+  ink.fillRect(doorX - 18, ground - 8, doorW + 36, 8);
+  ink.fillRect(doorX - 28, ground - 4, doorW + 56, 8);
+  ink.fillStyle = "#c9c3b6";
+  ink.fillRect(0, ground, w, 8);
+  ink.fillStyle = "#b7b1a4";
+  ink.fillRect(0, ground + 8, w, h - ground - 8);
+
+  for (const burst of world.bursts) {
+    ink.globalAlpha = Math.max(0, burst.life / 0.35);
+    ink.strokeStyle = "#f0a35a";
+    ink.lineWidth = 3;
+    ink.beginPath();
+    ink.arc(burst.x, burst.y, 18 + (1 - burst.life / 0.35) * 36, 0, Math.PI * 2);
+    ink.stroke();
+    ink.globalAlpha = 1;
+  }
+
+  for (const body of world.bodies) {
+    if (body.kind === "melon") drawMelon(ink, body);
+    if (body.kind === "chunk") drawChunk(ink, body);
+  }
+  for (const climber of world.climbers) {
+    if (climber.y > -40) drawClimber(ink, climber);
+  }
+
+  if (!world.over) {
+    const aimX = 24 + world.aim * (w - 48);
+    ink.globalAlpha = 0.45;
+    drawMelon(ink, { x: aimX, y: 34, r: 16, angle: 0 } as Body);
+    ink.globalAlpha = 1;
+  }
 
   ink.textAlign = "center";
   ink.font = "700 22px Georgia, serif";
-  for (const floater of scene.floaters) {
+  for (const floater of world.floaters) {
     ink.globalAlpha = Math.max(0, floater.life);
     ink.fillStyle = "#1c140c";
     ink.fillText(floater.text, floater.x, floater.y);
@@ -274,54 +449,54 @@ function drawMelon(ink: CanvasRenderingContext2D, body: Body) {
   ink.restore();
 }
 
-function drawHat(ink: CanvasRenderingContext2D, body: Body) {
+function drawChunk(ink: CanvasRenderingContext2D, body: Body) {
   ink.save();
   ink.translate(body.x, body.y);
   ink.rotate(body.angle);
-  ink.fillStyle = "#3c2e22";
-  ink.fillRect(-body.r, -3, body.r * 2, 5);
-  ink.fillRect(-body.r * 0.45, -body.r, body.r * 0.9, body.r);
+  ink.fillStyle = body.color;
+  ink.beginPath();
+  ink.moveTo(0, 0);
+  ink.arc(0, 0, body.r, -0.5, 1);
+  ink.closePath();
+  ink.fill();
   ink.restore();
 }
 
-function drawWalker(ink: CanvasRenderingContext2D, walker: Walker, headY: number) {
-  const x = walker.body.x;
-  const step = Math.sin(walker.phase) * 7;
-  const dizzy = walker.bonk > 0;
-  const lean = Math.max(-0.4, Math.min(0.4, walker.body.vx / 420));
+function drawClimber(ink: CanvasRenderingContext2D, climber: Climber) {
+  const reach = Math.sin(climber.phase) * 5;
   ink.save();
-  ink.translate(x, headY + 16);
-  ink.rotate(lean);
+  ink.translate(climber.x, climber.y);
+  if (climber.state === "fall") ink.rotate(climber.angle);
   ink.strokeStyle = "#3c2e22";
-  ink.lineWidth = 4;
+  ink.lineWidth = 3;
   ink.lineCap = "round";
   ink.beginPath();
-  ink.moveTo(0, 0);
-  ink.lineTo(-8, 26 + step);
-  ink.moveTo(0, 0);
-  ink.lineTo(8, 26 - step);
+  ink.moveTo(-4, 8);
+  ink.lineTo(-8, 22 + reach);
+  ink.moveTo(4, 8);
+  ink.lineTo(8, 22 - reach);
+  ink.moveTo(-6, -2);
+  ink.lineTo(-12, climber.state === "climb" ? -16 - reach : 6);
+  ink.moveTo(6, -2);
+  ink.lineTo(12, climber.state === "climb" ? -10 + reach : 8);
   ink.stroke();
-  ink.fillStyle = walker.color;
-  ink.fillRect(-10, -12, 20, 22);
-  ink.restore();
+  ink.fillStyle = climber.color;
+  ink.fillRect(-8, -6, 16, 18);
   ink.fillStyle = "#f0c7a2";
   ink.beginPath();
-  ink.arc(x, headY, 12, 0, Math.PI * 2);
+  ink.arc(0, -14, 8, 0, Math.PI * 2);
   ink.fill();
   ink.fillStyle = "#1c140c";
-  if (dizzy) {
-    ink.font = "12px Georgia, serif";
+  if (climber.state === "fall") {
+    ink.font = "10px Georgia, serif";
     ink.textAlign = "center";
-    ink.fillText("x", x - 4, headY + 3);
-    ink.fillText("x", x + 5, headY + 3);
+    ink.fillText("x", -3, -12);
+    ink.fillText("x", 3, -12);
   } else {
     ink.beginPath();
-    ink.arc(x - 4, headY - 1, 1.4, 0, Math.PI * 2);
-    ink.arc(x + 4, headY - 1, 1.4, 0, Math.PI * 2);
+    ink.arc(-3, -15, 1.1, 0, Math.PI * 2);
+    ink.arc(3, -15, 1.1, 0, Math.PI * 2);
     ink.fill();
   }
-  if (walker.bonk > 0.15) return;
-  ink.fillStyle = "#3c2e22";
-  ink.fillRect(x - 14, headY - 16, 28, 5);
-  ink.fillRect(x - 8, headY - 24, 16, 8);
+  ink.restore();
 }
