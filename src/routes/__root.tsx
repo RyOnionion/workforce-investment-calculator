@@ -8,9 +8,9 @@ export const Route = createRootRoute({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Price one" },
+      { title: "Cantaloupe counter" },
       { name: "robots", content: "noindex" },
-      { name: "theme-color", content: "#111" },
+      { name: "theme-color", content: "#1a140c" },
     ],
     links: [
       { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
