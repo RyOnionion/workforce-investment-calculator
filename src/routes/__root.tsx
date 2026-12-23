@@ -3,20 +3,14 @@ import { AuthProvider } from "@/lib/auth/provider";
 import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import appCss from "../styles.css?url";
 
-const APP_NAME = "WORKFORCE IQ — Service & Repair";
-
 export const Route = createRootRoute({
   head: () => ({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: APP_NAME },
-      {
-        name: "description",
-        content:
-          "Service and repair cost calculator for commercial roofing. Cost the work, then price the margin.",
-      },
-      { name: "theme-color", content: "#1c1b19" },
+      { title: "Sorry - I Died" },
+      { name: "robots", content: "noindex" },
+      { name: "theme-color", content: "#111" },
     ],
     links: [
       { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
