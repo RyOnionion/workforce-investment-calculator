@@ -34,7 +34,15 @@ function Home() {
   return (
     <main className="min-h-screen bg-[#1a140c] px-5 py-8 text-[#f6efe4]">
       <div className="mx-auto w-full max-w-3xl">
-        <h1 className="text-center font-display text-4xl font-medium tracking-tight sm:text-5xl">Cantaloupe counter</h1>
+        <div className="flex items-end justify-center gap-6">
+          <Donkey className="h-28 w-28 sm:h-36 sm:w-36" />
+          <Melon className="h-28 w-28 sm:h-36 sm:w-36" />
+        </div>
+        <h1 className="mt-4 text-center font-display text-4xl font-medium tracking-tight sm:text-5xl">Cantaloupe counter</h1>
+        <div className="mt-5 flex items-center justify-center gap-3">
+          <PictureStack picture="donkey" count={Math.min(donkeys, 8)} />
+          <PictureStack picture="melon" count={Math.min(Math.round(fruit), 12)} />
+        </div>
         <p className="mt-6 text-center font-display text-6xl tabular-nums text-[#f3d7a1]">{Number.isFinite(rate) ? trim(rate) : "—"}</p>
         <p className="mt-1 text-center text-xs tracking-[0.16em] text-[#b9a88f] uppercase">Donkey Bucks per cantaloupe</p>
 
@@ -70,6 +78,50 @@ function Home() {
         </div>
       </div>
     </main>
+  );
+}
+
+function Donkey({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 120 120" className={className} role="img" aria-label="A donkey">
+      <rect width="120" height="120" rx="18" fill="#2a2118" />
+      <path d="M38 28 L44 8 L52 30" fill="#8d8a84" />
+      <path d="M70 30 L78 8 L84 28" fill="#8d8a84" />
+      <ellipse cx="62" cy="58" rx="28" ry="16" fill="#b7b1a8" />
+      <circle cx="86" cy="50" r="14" fill="#c4beb4" />
+      <circle cx="91" cy="48" r="1.6" fill="#1a140c" />
+      <ellipse cx="96" cy="54" rx="5" ry="3" fill="#d8c7b4" />
+      <path d="M34 62c-8 2-14 10-12 14" fill="none" stroke="#8d8a84" strokeWidth="3" strokeLinecap="round" />
+      <path d="M46 72v22M58 72v22M74 70v24M86 70v24" stroke="#6f6a64" strokeWidth="4" strokeLinecap="round" />
+      <path d="M48 46c6-8 16-8 22 0" fill="#6f6a64" />
+    </svg>
+  );
+}
+
+function Melon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 120 120" className={className} role="img" aria-label="A cantaloupe">
+      <rect width="120" height="120" rx="18" fill="#2a2118" />
+      <circle cx="52" cy="62" r="28" fill="#d7a441" />
+      <path d="M32 50c8 6 16 6 24 0M34 62c8 7 18 7 28 0M36 74c6 6 14 6 22 0" fill="none" stroke="#e7d7a2" strokeWidth="1.4" />
+      <path d="M74 40a30 30 0 0 1 18 40L74 80Z" fill="#f0a35a" />
+      <path d="M74 48c8 6 12 14 12 22" fill="none" stroke="#f6d7b0" strokeWidth="1.2" />
+      <circle cx="86" cy="66" r="1.2" fill="#c4742a" />
+      <circle cx="90" cy="72" r="1.2" fill="#c4742a" />
+      <circle cx="82" cy="74" r="1.2" fill="#c4742a" />
+    </svg>
+  );
+}
+
+function PictureStack({ picture, count }: { picture: "donkey" | "melon"; count: number }) {
+  if (count < 1) return null;
+  const Art = picture === "donkey" ? Donkey : Melon;
+  return (
+    <div className="flex">
+      {Array.from({ length: count }, (_, index) => (
+        <Art key={index} className={`h-10 w-10 rounded-full ${index > 0 ? "-ml-3" : ""}`} />
+      ))}
+    </div>
   );
 }
 
