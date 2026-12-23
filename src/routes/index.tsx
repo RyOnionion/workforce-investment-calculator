@@ -1,8 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Dashboard } from "@/components/dashboard";
+import { Calculator } from "@/components/service-repair/calculator";
 
 export const Route = createFileRoute("/")({ component: Home });
 
 function Home() {
-  return <Dashboard />;
+  return <Calculator />;
 }

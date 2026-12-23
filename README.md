@@ -1,5 +1,5 @@
-# Workforce vs subcontractor
+# Service & Repair Cost Calculator
 
-Phone-first calculator for comparing an in-house roofing crew day with a subcontractor price. Overtime is named by the hours worked, production scales with the longer day, and the supervisor day stays on the sub unless you put it on the crew.
+WORKFORCE IQ service and repair pricing for commercial roofing. Cost the job, or test a customer price against that cost.
 
-Live: [workforce.roofiq.dev](https://workforce.roofiq.dev)
+Live: https://workforce.roofiq.dev
