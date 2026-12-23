@@ -10,6 +10,7 @@ function Home() {
   const [donkeys, setDonkeys] = useState(8);
   const total = donkeys * EACH;
   const bucks = donkeys * BUCKS;
+  const rate = bucks / total;
 
   return (
     <main className="grid min-h-screen place-items-center bg-[#1a140c] px-5 py-10 text-[#f6efe4]">
@@ -42,6 +43,11 @@ function Home() {
         <p className="mt-2 text-sm text-[#d9cbb8]">
           {donkeys} × {BUCKS} = {bucks.toLocaleString("en-US")} Donkey Bucks a day.
         </p>
+        <p className="mt-8 font-display text-5xl tabular-nums text-[#f3d7a1]">{rate.toLocaleString("en-US")}</p>
+        <p className="mt-2 text-sm text-[#d9cbb8]">
+          {bucks.toLocaleString("en-US")} ÷ {total} = {rate.toLocaleString("en-US")} Donkey Bucks per cantaloupe.
+        </p>
+        <p className="mt-1 text-xs tracking-[0.14em] text-[#b9a88f] uppercase">Cash rate</p>
       </div>
     </main>
   );
