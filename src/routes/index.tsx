@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { makeBody, stepBodies, type Body } from "@/lib/melon-physics";
 
 export const Route = createFileRoute("/")({ component: Home });
 
-type Melon = { x: number; y: number; vy: number };
-type Walker = { x: number; dir: number; speed: number; color: string; phase: number; bonk: number; hat: number };
+type Walker = { dir: number; speed: number; color: string; phase: number; bonk: number; body: Body };
 type Floater = { x: number; y: number; life: number; text: string };
-type Splat = { x: number; life: number };
 
 const SHIRTS = ["#e07a7a", "#7eb6e0", "#9ddeb5", "#f3d7a1", "#c9a4e0"];
 
@@ -29,25 +28,14 @@ function Home() {
     const surface: HTMLCanvasElement = node;
     const ink: CanvasRenderingContext2D = context;
 
-    const state = {
-      aim: 0.5,
-      cool: 0,
-      melons: [] as Melon[],
-      walkers: SHIRTS.map((color, index) => ({
-        x: 70 + index * 120,
-        dir: index % 2 === 0 ? 1 : -1,
-        speed: 52 + index * 10,
-        color,
-        phase: index * 1.3,
-        bonk: 0,
-        hat: 0,
-      })) as Walker[],
-      floaters: [] as Floater[],
-      splats: [] as Splat[],
-      w: 800,
-      h: 640,
-      score: 0,
-    };
+    const bodies: Body[] = [];
+    const walkers: Walker[] = SHIRTS.map((color, index) => {
+      const body = makeBody({ x: 90 + index * 130, y: 400, r: 14, kind: "head", mass: 3.2, bounce: 0.15, grip: 0.9, color });
+      bodies.push(body);
+      return { dir: index % 2 === 0 ? 1 : -1, speed: 54 + index * 9, color, phase: index * 1.2, bonk: 0, body };
+    });
+    const floaters: Floater[] = [];
+    const state = { aim: 0.5, cool: 0, score: 0, w: 800, h: 640 };
 
     function resize() {
       const parent = surface.parentElement;
@@ -65,27 +53,36 @@ function Home() {
 
     function dropAt(clientX: number) {
       const rect = surface.getBoundingClientRect();
-      const x = Math.min(state.w - 28, Math.max(28, clientX - rect.left));
-      state.aim = (x - 28) / Math.max(1, state.w - 56);
+      const x = Math.min(state.w - 24, Math.max(24, clientX - rect.left));
+      state.aim = (x - 24) / Math.max(1, state.w - 48);
       if (state.cool > 0) return;
-      state.cool = 0.34;
-      state.melons.push({ x, y: 78, vy: 20 });
+      state.cool = 0.28;
+      bodies.push(makeBody({
+        x,
+        y: 70,
+        r: 16,
+        kind: "melon",
+        mass: 1,
+        vx: (Math.random() - 0.5) * 30,
+        vy: 40,
+        spin: (Math.random() - 0.5) * 2,
+        bounce: 0.52,
+        grip: 0.55,
+      }));
     }
 
     const onPointerDown = (event: PointerEvent) => dropAt(event.clientX);
     const onPointerMove = (event: PointerEvent) => {
       const rect = surface.getBoundingClientRect();
-      const x = Math.min(state.w - 28, Math.max(28, event.clientX - rect.left));
-      state.aim = (x - 28) / Math.max(1, state.w - 56);
+      const x = Math.min(state.w - 24, Math.max(24, event.clientX - rect.left));
+      state.aim = (x - 24) / Math.max(1, state.w - 48);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "ArrowLeft") state.aim = Math.max(0, state.aim - 0.05);
       if (event.key === "ArrowRight") state.aim = Math.min(1, state.aim + 0.05);
       if (event.key === " " || event.key === "Enter") {
         event.preventDefault();
-        if (state.cool > 0) return;
-        state.cool = 0.34;
-        state.melons.push({ x: 28 + state.aim * (state.w - 56), y: 78, vy: 20 });
+        dropAt(surface.getBoundingClientRect().left + 24 + state.aim * (state.w - 48));
       }
     };
 
@@ -102,65 +99,75 @@ function Home() {
       last = now;
       frame = requestAnimationFrame(tick);
       const { w, h } = state;
-      const ground = h - 36;
-      const headY = ground - 62;
+      const ground = h - 28;
+      const headY = ground - 64;
       state.cool = Math.max(0, state.cool - dt);
-      const pace = 1 + Math.min(1.6, state.score / 20);
+      const pace = 1 + Math.min(1.4, state.score / 24);
 
-      for (const walker of state.walkers) {
+      for (const walker of walkers) {
         walker.phase += dt * 7;
-        walker.x += walker.dir * walker.speed * pace * dt;
-        if (walker.x < 36) walker.dir = 1;
-        if (walker.x > w - 36) walker.dir = -1;
         walker.bonk = Math.max(0, walker.bonk - dt);
-        walker.hat = Math.max(0, walker.hat - dt);
+        const wanted = walker.dir * walker.speed * pace;
+        walker.body.vx += (wanted - walker.body.vx) * Math.min(1, dt * 2.2);
+        walker.body.vy = 0;
+        walker.body.y = headY;
+        if (walker.body.x < 40) walker.dir = 1;
+        if (walker.body.x > w - 40) walker.dir = -1;
       }
 
-      for (const melon of state.melons) {
-        melon.vy += 1700 * dt;
-        melon.y += melon.vy * dt;
+      stepBodies(bodies, dt, { left: 12, right: w - 12, ground });
+
+      for (const walker of walkers) {
+        walker.body.y = headY;
+        walker.body.vy = 0;
+        if (!walker.body.hit) continue;
+        walker.body.hit = false;
+        walker.bonk = 0.8;
+        state.score += 1;
+        setScore(state.score);
+        const stored = Number(localStorage.getItem("cantaloupe-bonk") || 0);
+        const nextBest = Math.max(state.score, Number.isFinite(stored) ? stored : 0);
+        localStorage.setItem("cantaloupe-bonk", String(nextBest));
+        setBest(nextBest);
+        floaters.push({ x: walker.body.x, y: headY - 40, life: 0.85, text: "BONK" });
+        bodies.push(makeBody({
+          x: walker.body.x,
+          y: headY - 22,
+          r: 9,
+          kind: "hat",
+          mass: 0.22,
+          vx: walker.body.vx + (Math.random() - 0.5) * 160,
+          vy: -460 - Math.random() * 80,
+          spin: (Math.random() - 0.5) * 14,
+          bounce: 0.35,
+          grip: 0.3,
+          color: "#3c2e22",
+        }));
       }
 
-      const alive: Melon[] = [];
-      for (const melon of state.melons) {
-        let caught = false;
-        if (melon.vy > 60) {
-          for (const walker of state.walkers) {
-            if (walker.bonk > 0.45) continue;
-            const dx = melon.x - walker.x;
-            const dy = melon.y - headY;
-            if (dx * dx + dy * dy < 30 * 30) {
-              caught = true;
-              walker.bonk = 0.75;
-              walker.hat = 0.9;
-              state.score += 1;
-              setScore(state.score);
-              const stored = Number(localStorage.getItem("cantaloupe-bonk") || 0);
-              const nextBest = Math.max(state.score, Number.isFinite(stored) ? stored : 0);
-              localStorage.setItem("cantaloupe-bonk", String(nextBest));
-              setBest(nextBest);
-              state.floaters.push({ x: walker.x, y: headY - 36, life: 0.85, text: "BONK" });
-              break;
-            }
-          }
+      for (let index = bodies.length - 1; index >= 0; index -= 1) {
+        const body = bodies[index];
+        if (body.kind === "hat") {
+          body.life -= dt;
+          if (body.life <= 0) bodies.splice(index, 1);
         }
-        if (caught) continue;
-        if (melon.y >= ground - 10) {
-          state.splats.push({ x: melon.x, life: 1.1 });
-          continue;
-        }
-        alive.push(melon);
       }
-      state.melons = alive;
-      for (const floater of state.floaters) {
+      const melons = bodies.filter((body) => body.kind === "melon");
+      if (melons.length > 28) {
+        const settled = melons.filter((body) => Math.hypot(body.vx, body.vy) < 40).sort((a, b) => a.y - b.y);
+        const doomed = settled[0];
+        if (doomed) bodies.splice(bodies.indexOf(doomed), 1);
+      }
+
+      for (const floater of floaters) {
         floater.life -= dt;
-        floater.y -= 36 * dt;
+        floater.y -= 34 * dt;
       }
-      state.floaters = state.floaters.filter((floater) => floater.life > 0);
-      for (const splat of state.splats) splat.life -= dt;
-      state.splats = state.splats.filter((splat) => splat.life > 0);
+      for (let index = floaters.length - 1; index >= 0; index -= 1) {
+        if (floaters[index].life <= 0) floaters.splice(index, 1);
+      }
 
-      draw(ink, state, ground, headY);
+      draw(ink, { w, h, aim: state.aim, bodies, walkers, floaters, ground, headY });
     };
     frame = requestAnimationFrame(tick);
 
@@ -178,7 +185,7 @@ function Home() {
       <div className="relative">
         <div className="pointer-events-none absolute top-3 left-4 z-10">
           <h1 className="font-display text-3xl leading-none sm:text-4xl">Cantaloupe drop</h1>
-          <p className="mt-1 text-sm">Tap to drop one off the roof. Bonk a hat.</p>
+          <p className="mt-1 text-sm">Tap to drop. They bounce, roll, and bonk hats.</p>
         </div>
         <div className="pointer-events-none absolute top-3 right-4 z-10 text-right">
           <p className="font-display text-4xl tabular-nums">{score}</p>
@@ -190,17 +197,17 @@ function Home() {
   );
 }
 
-function draw(ink: CanvasRenderingContext2D, state: { aim: number; melons: Melon[]; walkers: Walker[]; floaters: Floater[]; splats: Splat[]; w: number; h: number }, ground: number, headY: number) {
-  const { w, h } = state;
+function draw(ink: CanvasRenderingContext2D, scene: { w: number; h: number; aim: number; bodies: Body[]; walkers: Walker[]; floaters: Floater[]; ground: number; headY: number }) {
+  const { w, h, ground, headY } = scene;
   const sky = ink.createLinearGradient(0, 0, 0, h);
   sky.addColorStop(0, "#9fd4ef");
   sky.addColorStop(1, "#d7efe4");
   ink.fillStyle = sky;
   ink.fillRect(0, 0, w, h);
-
   ink.fillStyle = "#6d5844";
   ink.fillRect(0, 64, w, ground - 64);
-  for (let row = 0; row < 6; row += 1) {
+  const rows = Math.max(1, Math.ceil((ground - 96) / 46));
+  for (let row = 0; row < rows; row += 1) {
     for (let col = 0; col < Math.ceil(w / 54); col += 1) {
       ink.fillStyle = (row + col) % 2 === 0 ? "#f4e2b5" : "#8ecae6";
       ink.fillRect(16 + col * 54, 92 + row * 46, 28, 22);
@@ -213,33 +220,34 @@ function draw(ink: CanvasRenderingContext2D, state: { aim: number; melons: Melon
   ink.fillStyle = "#b7a484";
   ink.fillRect(0, ground, w, 8);
 
-  for (const splat of state.splats) {
-    ink.globalAlpha = Math.max(0, splat.life);
-    ink.fillStyle = "#e39a3c";
+  for (const body of scene.bodies) {
+    if (body.kind === "head") continue;
+    ink.fillStyle = "rgba(60,46,34,0.18)";
     ink.beginPath();
-    ink.ellipse(splat.x, ground - 4, 18, 6, 0, 0, Math.PI * 2);
+    ink.ellipse(body.x, ground - 3, body.r * 0.8, 5, 0, 0, Math.PI * 2);
     ink.fill();
-    ink.globalAlpha = 1;
+  }
+  for (const walker of scene.walkers) drawWalker(ink, walker, headY);
+  for (const body of scene.bodies) {
+    if (body.kind === "melon") drawMelon(ink, body);
+    if (body.kind === "hat") drawHat(ink, body);
   }
 
-  for (const walker of state.walkers) drawWalker(ink, walker, headY);
-  for (const melon of state.melons) drawMelon(ink, melon.x, melon.y, 15);
-
-  const aimX = 28 + state.aim * (w - 56);
-  ink.globalAlpha = 0.55;
-  drawMelon(ink, aimX, 48, 16);
+  const aimX = 24 + scene.aim * (w - 48);
+  ink.globalAlpha = 0.45;
+  drawMelon(ink, { x: aimX, y: 40, r: 16, angle: 0 } as Body);
   ink.globalAlpha = 1;
   ink.strokeStyle = "#3c2e22";
   ink.setLineDash([4, 6]);
   ink.beginPath();
-  ink.moveTo(aimX, 66);
+  ink.moveTo(aimX, 58);
   ink.lineTo(aimX, headY);
   ink.stroke();
   ink.setLineDash([]);
 
   ink.textAlign = "center";
   ink.font = "700 22px Georgia, serif";
-  for (const floater of state.floaters) {
+  for (const floater of scene.floaters) {
     ink.globalAlpha = Math.max(0, floater.life);
     ink.fillStyle = "#1c140c";
     ink.fillText(floater.text, floater.x, floater.y);
@@ -247,53 +255,73 @@ function draw(ink: CanvasRenderingContext2D, state: { aim: number; melons: Melon
   }
 }
 
-function drawMelon(ink: CanvasRenderingContext2D, x: number, y: number, radius: number) {
+function drawMelon(ink: CanvasRenderingContext2D, body: Body) {
+  ink.save();
+  ink.translate(body.x, body.y);
+  ink.rotate(body.angle);
   ink.fillStyle = "#e7a04a";
   ink.beginPath();
-  ink.arc(x, y, radius, 0, Math.PI * 2);
+  ink.arc(0, 0, body.r, 0, Math.PI * 2);
   ink.fill();
   ink.strokeStyle = "#f6e2b0";
-  ink.lineWidth = 1.2;
+  ink.lineWidth = 1.3;
   ink.beginPath();
-  ink.arc(x, y, radius * 0.62, 0.4, 2.4);
+  ink.moveTo(-body.r, 0);
+  ink.lineTo(body.r, 0);
+  ink.moveTo(0, -body.r);
+  ink.lineTo(0, body.r);
   ink.stroke();
-  ink.beginPath();
-  ink.arc(x - 3, y + 2, radius * 0.45, 2.2, 4.4);
-  ink.stroke();
+  ink.restore();
+}
+
+function drawHat(ink: CanvasRenderingContext2D, body: Body) {
+  ink.save();
+  ink.translate(body.x, body.y);
+  ink.rotate(body.angle);
+  ink.fillStyle = "#3c2e22";
+  ink.fillRect(-body.r, -3, body.r * 2, 5);
+  ink.fillRect(-body.r * 0.45, -body.r, body.r * 0.9, body.r);
+  ink.restore();
 }
 
 function drawWalker(ink: CanvasRenderingContext2D, walker: Walker, headY: number) {
+  const x = walker.body.x;
   const step = Math.sin(walker.phase) * 7;
   const dizzy = walker.bonk > 0;
+  const lean = Math.max(-0.4, Math.min(0.4, walker.body.vx / 420));
+  ink.save();
+  ink.translate(x, headY + 16);
+  ink.rotate(lean);
   ink.strokeStyle = "#3c2e22";
   ink.lineWidth = 4;
   ink.lineCap = "round";
   ink.beginPath();
-  ink.moveTo(walker.x, headY + 16);
-  ink.lineTo(walker.x - 8, headY + 42 + step);
-  ink.moveTo(walker.x, headY + 16);
-  ink.lineTo(walker.x + 8, headY + 42 - step);
+  ink.moveTo(0, 0);
+  ink.lineTo(-8, 26 + step);
+  ink.moveTo(0, 0);
+  ink.lineTo(8, 26 - step);
   ink.stroke();
   ink.fillStyle = walker.color;
-  ink.fillRect(walker.x - 10, headY + 4, 20, 22);
+  ink.fillRect(-10, -12, 20, 22);
+  ink.restore();
   ink.fillStyle = "#f0c7a2";
   ink.beginPath();
-  ink.arc(walker.x, headY, 12, 0, Math.PI * 2);
+  ink.arc(x, headY, 12, 0, Math.PI * 2);
   ink.fill();
   ink.fillStyle = "#1c140c";
   if (dizzy) {
     ink.font = "12px Georgia, serif";
     ink.textAlign = "center";
-    ink.fillText("x", walker.x - 4, headY + 3);
-    ink.fillText("x", walker.x + 5, headY + 3);
+    ink.fillText("x", x - 4, headY + 3);
+    ink.fillText("x", x + 5, headY + 3);
   } else {
     ink.beginPath();
-    ink.arc(walker.x - 4, headY - 1, 1.4, 0, Math.PI * 2);
-    ink.arc(walker.x + 4, headY - 1, 1.4, 0, Math.PI * 2);
+    ink.arc(x - 4, headY - 1, 1.4, 0, Math.PI * 2);
+    ink.arc(x + 4, headY - 1, 1.4, 0, Math.PI * 2);
     ink.fill();
   }
-  const hatLift = dizzy ? 18 * (1 - walker.hat / 0.9) : 0;
+  if (walker.bonk > 0.15) return;
   ink.fillStyle = "#3c2e22";
-  ink.fillRect(walker.x - 14, headY - 16 - hatLift, 28, 5);
-  ink.fillRect(walker.x - 8, headY - 24 - hatLift, 16, 8);
+  ink.fillRect(x - 14, headY - 16, 28, 5);
+  ink.fillRect(x - 8, headY - 24, 16, 8);
 }
