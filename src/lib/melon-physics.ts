@@ -1,4 +1,4 @@
-export type Kind = "melon" | "hat" | "head";
+export type Kind = "melon" | "chunk" | "hat" | "head";
 
 export type Body = {
   x: number;
